@@ -599,6 +599,18 @@ shell. A local host for tests needs no ssh:
     download cancelled in the save dialog never had a destination and
     is not listed. F-55's toasts, log lines and folder memory are
     unchanged; a cancel from the list logs `download cancelled`.
+78. A tunnel is declared dead only when the liveness probe has missed
+    three times in a row *and* nothing has arrived through the tunnel
+    for 15 s (2026-12-01; main.js kills it on the three misses alone).
+    Every connection through the tunnel's socket (session output, file
+    transfers, the file watch) counts as arriving data. On a slow link
+    the 2 s probe times out while sessions still receive output;
+    killing that tunnel only bought a 6–9 s reconnect over the same
+    link, every 30 s. While it is kept the log says `probe: no answer,
+    but data is still arriving — keeping the tunnel` once, and the
+    misses keep counting (`probe missed (4/3)`); the host stays
+    "connected". An idle host, with nothing arriving, is still
+    reconnected after three misses.
 
 (Add to this list; do not silently differ.)
 
