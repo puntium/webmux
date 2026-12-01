@@ -582,6 +582,23 @@ shell. A local host for tests needs no ssh:
     would be switches to that host like a click anywhere else on the
     pill: the first click on a host can never disconnect it. Changes
     W-15 in `gtk/PARITY.md`.
+77. A download button in the header bar, as a browser has (2026-12-01;
+    the Electron client only toasts and logs a download). It appears
+    once there is a download to list, left of Settings. While a download
+    streams it carries a thin progress meter (all running downloads
+    together); its icon takes the accent colour when one has finished
+    since the list was last opened. A click opens the list, newest
+    first, for every host: a running row shows a progress bar, bytes of
+    the total and a cancel button; a saved row opens the file with its
+    default application on a click, and has "Show in folder" and
+    "Remove from the list"; failed and cancelled rows say so. "Clear"
+    forgets the finished rows; the files stay. A saved file that has
+    since been moved or deleted is struck through and does not open.
+    The list keeps the newest 50 finished downloads in
+    `$XDG_STATE_HOME/webmux-gtk/downloads.json`, across restarts. A
+    download cancelled in the save dialog never had a destination and
+    is not listed. F-55's toasts, log lines and folder memory are
+    unchanged; a cancel from the list logs `download cancelled`.
 
 (Add to this list; do not silently differ.)
 

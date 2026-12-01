@@ -162,7 +162,12 @@ and comes back with the layout.
   PageUp/PageDown, Home/End scroll it — and `←` steps back.
 - **Download.** The preview header's ⤓ button (or `D`) saves the file to
   the local machine through the usual save dialog; the outcome is noted
-  in the connection log.
+  in the connection log. In the native Linux client a download button
+  appears in the header bar after the first download: it shows progress
+  while files are coming in, and a click lists recent downloads from
+  every host — click one to open the file, or use its buttons to show
+  it in the file manager, cancel it while it is running, or drop it from
+  the list.
 - **Upload.** Drag files or folders onto a column to upload into that
   directory — several at once is fine, folders recreate their tree (empty
   subdirectories are skipped). Files or images pasted while the browser
