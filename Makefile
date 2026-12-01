@@ -129,8 +129,12 @@ linux-client:    ## build the native GTK client (GTK_OPTIMIZE=Debug for a debug 
 # it by walking up from its binary to electron/payload, so build that first
 # if it is missing or stale. ARGS=… passes arguments to webmux-gtk.
 ARGS ?=
+# GTK's file chooser aborts the process when its GSettings schema is not on
+# XDG_DATA_DIRS, and on NixOS only a wrapped binary or the dev shell has it,
+# so the run targets take the schema directories from the dev shell.
+GTK_RUN = XDG_DATA_DIRS="$$XDG_DATA_DIRS:$$(cd $(GTK_DIR) && nix develop . -c sh -c 'echo $$GSETTINGS_SCHEMAS_PATH')" $(GTK_OUT)/bin/webmux-gtk $(ARGS)
 linux-client-run: linux-client electron/payload/payload.json ## build and run the native GTK client
-	$(GTK_OUT)/bin/webmux-gtk $(ARGS)
+	$(GTK_RUN)
 
 # The edit-and-try loop: about a minute of smokes on the binary just built,
 # then the app. The full suite (webmux-dev/smoke --all) is for the final commit.
@@ -138,7 +142,7 @@ linux-client-quick: linux-client electron/payload/payload.json ## build, then th
 	cd $(GTK_DIR) && WEBMUX_GTK_BIN="$(CURDIR)/$(GTK_OUT)/bin/webmux-gtk" nix develop . -c webmux-dev/smoke --quick
 
 linux-client-try: linux-client-quick ## build, quick smokes, then run the native GTK client
-	$(GTK_OUT)/bin/webmux-gtk $(ARGS)
+	$(GTK_RUN)
 
 # ---- native macOS client (mac/): webmux.app on GhosttyKit ------------------
 

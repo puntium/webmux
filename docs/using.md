@@ -116,8 +116,10 @@ Other pointers:
 ## Settings and the connection log
 
 **⚙** in the header (⌘, / Ctrl+,) opens the settings panel: the colour
-scheme (*Dark mode default* or *Light mode*), how much unfocused panes
-fade, and the minimum and maximum terminal widths. Settings are
+scheme (*Dark mode default* or *Light mode*; the native Linux client also
+has *GTK theme colours*, which takes the desktop theme's background, text
+and accent for the window, the panes, the terminals and the file browser),
+how much unfocused panes fade, and the minimum and maximum terminal widths. Settings are
 client-wide: every connected host follows a change at once.
 
 **Open log…** in that panel (also ⌃⌘L / Ctrl+Shift+G, the *Log* button on

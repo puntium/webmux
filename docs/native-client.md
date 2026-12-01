@@ -553,6 +553,35 @@ shell. A local host for tests needs no ssh:
     last top-level entry); a dismissed chooser does nothing. The preview
     column has no bar: its header is its top row, and the folder it would
     upload into is the column beside it. Adds to F-54.
+75. A third colour mode, `GTK theme colours` (settings `theme: "gtk"`;
+    the other clients read an unknown id as dark), and a title bar that
+    no GTK theme reshapes (2026-12-01). The mode reads the theme's named
+    colours (`theme_bg_color`, `theme_base_color`, `theme_fg_color`,
+    `theme_text_color`, `theme_selected_bg_color`, `borders`,
+    `error_color`, `warning_color`, `success_color`, then libadwaita's
+    names) as the display's stylesheets define them, the user's
+    `gtk-4.0/gtk.css` included, and uses them for the window, the strip,
+    the pane chrome, the file browser, the pills and the terminal's
+    background, text, cursor and selection. Whether it is a dark or a
+    light look follows the pane background; the terminal's sixteen ANSI
+    colours stay those of the built-in scheme of that darkness (a GTK
+    theme has none). A theme `borders` colour that does not show against
+    the window is replaced by a mix of text and background. The theme is
+    read when the mode is chosen and when the GTK theme's name changes.
+    In every mode the pane title bar is drawn by the client at fixed
+    measures (25 px with its line, an 11 px type icon as in the Electron
+    client, a drawn ✕) and the terminal's scrollbar column stays 10 px,
+    so a user stylesheet no longer changes a pane's height or takes
+    columns from the grid. All of the client's stylesheets are installed
+    above the user's `gtk-4.0/gtk.css`, and the header bar's measures are
+    written out (53 px, 34 px icon buttons): a theme colours the header
+    and the widgets inside panes, and changes no padding or size of the
+    client's own.
+76. A header pill's ✕ works only on the host in front (2026-12-01). On
+    any other pill it is neither shown nor a target, and a click where it
+    would be switches to that host like a click anywhere else on the
+    pill: the first click on a host can never disconnect it. Changes
+    W-15 in `gtk/PARITY.md`.
 
 (Add to this list; do not silently differ.)
 
