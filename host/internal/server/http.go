@@ -175,6 +175,7 @@ func (s *Server) routes() []route {
 		{method: "GET", exact: "/", h: s.handleHealth},
 		{method: "GET", exact: "/api/sessions", h: s.handleSessionsList},
 		{method: "POST", exact: "/api/sessions", h: s.handleSessionsCreate},
+		{method: "GET", exact: "/api/clients", h: s.handleClients},
 		{method: "POST", exact: "/api/paste", h: s.handlePaste},
 		{method: "GET", exact: "/api/fs/list", h: s.handleFsList},
 		{method: "GET", exact: "/api/fs/preview", h: s.handleFsPreview},

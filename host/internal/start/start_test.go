@@ -27,6 +27,8 @@ import (
 //	hang         never listen; run until SIGTERM
 //
 // FAKE_NO_ADVERT=1 skips the advert (an old server that lost its advert).
+// FAKE_BUILT_AT and FAKE_PROTOCOL set the advert's builtAt (absent when
+// unset) and protocol (1 when unset).
 // Every fake writes its pid into $FAKE_PIDDIR so tests can clean up, and
 // exits on its own after 60 s regardless.
 func TestMain(m *testing.M) {
@@ -84,10 +86,17 @@ func fakeServe(mode string) int {
 	if os.Getenv("FAKE_NO_ADVERT") == "" {
 		ad := filepath.Join(os.Getenv("HOME"), ".webmux")
 		_ = os.MkdirAll(ad, 0o700)
-		b, _ := json.Marshal(map[string]any{
+		fields := map[string]any{
 			"socket": sock, "payloadHash": os.Getenv("FAKE_HASH"), "protocol": 1,
 			"pid": os.Getpid(), "startedAt": time.Now().UnixMilli(),
-		})
+		}
+		if v, err := strconv.ParseInt(os.Getenv("FAKE_BUILT_AT"), 10, 64); err == nil {
+			fields["builtAt"] = v
+		}
+		if v, err := strconv.Atoi(os.Getenv("FAKE_PROTOCOL")); err == nil {
+			fields["protocol"] = v
+		}
+		b, _ := json.Marshal(fields)
 		_ = os.WriteFile(filepath.Join(ad, name+".json"), append(b, '\n'), 0o600)
 	}
 	fmt.Printf("fake webmux listening on %s\n", sock)
@@ -128,6 +137,8 @@ func setup(t *testing.T, name, hash string) *env {
 	t.Setenv("FAKE_PIDDIR", e.pidDir)
 	t.Setenv("START_FAKE_SERVE", "serve")
 	t.Setenv("FAKE_NO_ADVERT", "")
+	t.Setenv("FAKE_BUILT_AT", "")
+	t.Setenv("FAKE_PROTOCOL", "")
 	t.Setenv("WEBMUX_SOCKET", "")
 	os.Unsetenv("WEBMUX_SOCKET")
 	if hash != "" {
@@ -161,6 +172,27 @@ func (e *env) setHash(h string) {
 	if err := os.WriteFile(filepath.Join(e.payload, "PAYLOAD_HASH"), []byte(h+"\n"), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
+}
+
+// setBuilt gives the payload (and the fake server started from it) a build
+// time; 0 removes it, as in a payload from before BUILT_AT existed.
+func (e *env) setBuilt(ms int64) {
+	f := filepath.Join(e.payload, "BUILT_AT")
+	if ms == 0 {
+		e.t.Setenv("FAKE_BUILT_AT", "")
+		_ = os.Remove(f)
+		return
+	}
+	v := strconv.FormatInt(ms, 10)
+	e.t.Setenv("FAKE_BUILT_AT", v)
+	if err := os.WriteFile(f, []byte(v+"\n"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) log() string {
+	b, _ := os.ReadFile(filepath.Join(e.home, ".webmux", e.name+".server.log"))
+	return string(b)
 }
 
 type result struct {
@@ -234,7 +266,7 @@ func TestStartedThenReuse(t *testing.T) {
 		t.Fatalf("bad advert: %+v", r.Advert)
 	}
 	log, _ := os.ReadFile(filepath.Join(e.home, ".webmux", "inst1.server.log"))
-	if !strings.Contains(string(log), "\n--- remote-start ") || !strings.Contains(string(log), " payload abcdef012345 ---\n") {
+	if !strings.Contains(string(log), "\n--- remote-start ") || !strings.Contains(string(log), " payload abcdef012345 (nothing running) ---\n") {
 		t.Fatalf("log header missing: %q", log)
 	}
 	if !strings.Contains(string(log), "fake webmux listening") {
@@ -274,6 +306,83 @@ func TestNewPayloadReplacesOldServer(t *testing.T) {
 	}
 	if r2.Advert.Pid == r1.Advert.Pid || pidAlive(r1.Advert.Pid) {
 		t.Fatalf("old server %d not stopped (new %d)", r1.Advert.Pid, r2.Advert.Pid)
+	}
+}
+
+// Two clients on different builds share a host: the one with the older
+// payload leaves the newer server running instead of replacing it (and being
+// replaced back on the other's next connect).
+func TestOlderPayloadKeepsNewerServer(t *testing.T) {
+	e := setup(t, "inst2k", "aaaaaaaaaaaaaaaa")
+	e.setBuilt(2000)
+	r1, _ := e.run("--name", "inst2k")
+	if r1.Action != "started" {
+		t.Fatalf("%+v", r1)
+	}
+	e.setHash("bbbbbbbbbbbbbbbb")
+	e.setBuilt(1000)
+	r2, code := e.run("--name", "inst2k", "--client", "laptop \"gtk\"\n1.4")
+	if code != 0 || r2.Action != "reuse" || r2.Advert.Pid != r1.Advert.Pid || r2.Advert.PayloadHash != "aaaaaaaaaaaaaaaa" {
+		t.Fatalf("older payload should keep pid %d: %+v", r1.Advert.Pid, r2)
+	}
+	want := fmt.Sprintf("remote-start: payload bbbbbbbbbbbb by laptop ?gtk??1.4 keeps the running server (payload aaaaaaaaaaaa, pid %d, built no earlier)\n", r1.Advert.Pid)
+	if !strings.Contains(e.log(), want) {
+		t.Fatalf("log lacks %q: %q", want, e.log())
+	}
+	// Built at the same time (two builds of one source): kept as well.
+	e.setBuilt(2000)
+	if r, _ := e.run("--name", "inst2k"); r.Action != "reuse" || r.Advert.Pid != r1.Advert.Pid {
+		t.Fatalf("equal build time should keep the server: %+v", r)
+	}
+	// --replace takes the server over all the same.
+	e.setBuilt(1000)
+	r3, code := e.run("--name", "inst2k", "--replace", "--client=laptop")
+	if code != 0 || r3.Action != "started" || r3.Advert.PayloadHash != "bbbbbbbbbbbbbbbb" || pidAlive(r1.Advert.Pid) {
+		t.Fatalf("--replace: %+v (old alive=%v)", r3, pidAlive(r1.Advert.Pid))
+	}
+	want = fmt.Sprintf(" payload bbbbbbbbbbbb by laptop (replacing payload aaaaaaaaaaaa, pid %d) ---\n", r1.Advert.Pid)
+	if !strings.Contains(e.log(), want) {
+		t.Fatalf("log lacks %q: %q", want, e.log())
+	}
+}
+
+func TestNewerPayloadReplacesOlderServer(t *testing.T) {
+	e := setup(t, "inst2n", "aaaaaaaaaaaaaaaa")
+	e.setBuilt(1000)
+	r1, _ := e.run("--name", "inst2n")
+	e.setHash("bbbbbbbbbbbbbbbb")
+	e.setBuilt(2000)
+	r2, code := e.run("--name", "inst2n")
+	if code != 0 || r2.Action != "started" || r2.Advert.PayloadHash != "bbbbbbbbbbbbbbbb" || pidAlive(r1.Advert.Pid) {
+		t.Fatalf("%+v (old alive=%v)", r2, pidAlive(r1.Advert.Pid))
+	}
+}
+
+// A running server is only kept when its build time is known and it speaks
+// this payload's protocol.
+func TestServerWithoutBuildTimeOrProtocolIsReplaced(t *testing.T) {
+	e := setup(t, "inst2p", "aaaaaaaaaaaaaaaa")
+	r1, _ := e.run("--name", "inst2p") // no build time in its advert
+	e.setHash("bbbbbbbbbbbbbbbb")
+	e.setBuilt(1000)
+	r2, _ := e.run("--name", "inst2p")
+	if r2.Action != "started" || pidAlive(r1.Advert.Pid) {
+		t.Fatalf("server without a build time should be replaced: %+v", r2)
+	}
+	// Now a newer server on another protocol; this older payload replaces it.
+	e.setHash("cccccccccccccccc")
+	e.setBuilt(5000)
+	t.Setenv("FAKE_PROTOCOL", "2")
+	r3, _ := e.run("--name", "inst2p", "--replace")
+	if r3.Action != "started" || r3.Advert.Protocol != 2 {
+		t.Fatalf("%+v", r3)
+	}
+	t.Setenv("FAKE_PROTOCOL", "")
+	e.setHash("dddddddddddddddd")
+	e.setBuilt(1000)
+	r4, _ := e.run("--name", "inst2p")
+	if r4.Action != "started" || r4.Advert.PayloadHash != "dddddddddddddddd" || pidAlive(r3.Advert.Pid) {
+		t.Fatalf("server on another protocol should be replaced: %+v", r4)
 	}
 }
 

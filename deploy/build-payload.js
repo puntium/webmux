@@ -16,13 +16,21 @@
 //   electron/payload/<key>/staging/         the staged tree (kept for local testing)
 //   electron/payload/payload.json           { platforms: { <key>: { hash, bytes } }, builtAt }
 //
-// Payload tree: webmux-host (0755), shims/ (exec bits kept), PAYLOAD_HASH.
+// Payload tree: webmux-host (0755), shims/ (exec bits kept), PAYLOAD_HASH,
+// BUILT_AT.
 // The hash is a content hash (sorted relative paths + file bytes, excluding
-// PAYLOAD_HASH), stamped into the payload as PAYLOAD_HASH; the running
+// PAYLOAD_HASH and BUILT_AT), stamped into the payload as PAYLOAD_HASH; the running
 // server reports it back via its advert (~/.webmux/<name>.json), which is
 // how the client decides on re-push. Rebuilding unchanged inputs yields the
 // same hash. Platforms get distinct hashes (their binaries differ), so they
 // coexist under ~/.webmux/dist/payload/ on a shared $HOME.
+//
+// BUILT_AT is when this run built the payload (ms since the epoch). The
+// server advertises it, and `webmux-host start` from another payload leaves
+// a server running that was built no earlier than itself, so two clients on
+// different builds do not replace each other's server on every connect
+// (host/internal/start). It is outside the hash: the same content built
+// twice is still the same payload.
 //
 // --only writes a manifest containing just the platforms built in this run;
 // a previous build's other platforms are kept in payload.json only if their
@@ -78,7 +86,7 @@ function contentHash(root) {
   const h = crypto.createHash('sha256');
   for (const p of files) {
     const rel = path.relative(root, p);
-    if (rel === 'PAYLOAD_HASH') continue;
+    if (rel === 'PAYLOAD_HASH' || rel === 'BUILT_AT') continue;
     const st = fs.lstatSync(p);
     const body = st.isSymbolicLink()
       ? Buffer.from(`link:${fs.readlinkSync(p)}`)
@@ -106,7 +114,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-function buildOne(key) {
+function buildOne(key, builtAt) {
   const bin = path.join(BIN_DIR, `webmux-host-${key}`);
   if (!fs.existsSync(bin)) {
     fail(`missing ${bin} — build it with host/build.sh (\`make host\`, or`
@@ -125,6 +133,7 @@ function buildOne(key) {
 
   const hash = contentHash(staging);
   fs.writeFileSync(path.join(staging, 'PAYLOAD_HASH'), hash + '\n');
+  fs.writeFileSync(path.join(staging, 'BUILT_AT'), builtAt.getTime() + '\n');
 
   execFileSync('tar', ['-czf', tarball, '-C', staging, '.']);
   const bytes = fs.statSync(tarball).size;
@@ -146,16 +155,17 @@ function main() {
     previous = JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).platforms || {};
   } catch { /* first build, or old-format manifest */ }
 
+  const builtAt = new Date();
   const platforms = {};
   for (const key of PLATFORMS) {
-    if (keys.includes(key)) platforms[key] = buildOne(key);
+    if (keys.includes(key)) platforms[key] = buildOne(key, builtAt);
     else if (previous[key] && fs.existsSync(path.join(OUT_DIR, key, 'payload.tar.gz'))) {
       platforms[key] = previous[key];
     }
   }
   fs.writeFileSync(MANIFEST, JSON.stringify({
     platforms,
-    builtAt: new Date().toISOString(),
+    builtAt: builtAt.toISOString(),
   }, null, 2) + '\n');
   console.log(`  ${MANIFEST} (${Object.keys(platforms).join(', ')})`);
 }

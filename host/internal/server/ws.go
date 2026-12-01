@@ -34,6 +34,8 @@ type wsClient struct {
 
 	pidMu sync.Mutex
 	pid   string // shell pid from the snapshot frame; "" = unknown (0)
+
+	info clientInfo // who this is, for the log and /api/clients (clients.go)
 }
 
 func newWSClient(conn *websocket.Conn) *wsClient {
@@ -165,9 +167,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, u reqURL) {
 	conn.SetReadLimit(wsMaxPayload)
 	id, hasID := u.param("session")
 	c := newWSClient(conn)
+	s.describe(c, r, u, id)
 
 	// Register for open-url delivery (see the browser-open spool).
 	s.register(c, id)
+	s.logAttach(c)
 	go c.writer()
 
 	// One pty-host connection per attached browser client. The host's frames
@@ -223,6 +227,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, u reqURL) {
 		host.Close()
 	}
 	s.unregister(c, id)
+	s.logDetach(c)
 	c.teardown()
 }
 
@@ -271,8 +276,10 @@ func (s *Server) handleWSMessage(c *wsClient, raw []byte, sendHost func([]byte))
 	}
 	switch typ {
 	case "input":
+		s.noteInput(c)
 		sendHost(frame("input", "data"))
 	case "resize":
+		s.noteResize(c, decode("cols"), decode("rows"))
 		sendHost(frame("resize", "cols", "rows"))
 	case "paste-image":
 		s.handlePasteImage(c, decode("mime"), decode("data"), input)

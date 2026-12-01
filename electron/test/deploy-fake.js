@@ -126,6 +126,8 @@ async function main() {
     const staging = path.join(outDir, key, 'staging');
     assert.strictEqual(fs.readFileSync(path.join(staging, 'PAYLOAD_HASH'), 'utf8').trim(), entry.hash);
     assert.strictEqual(fs.statSync(path.join(staging, 'webmux-host')).mode & 0o777, 0o755, 'binary is 0755');
+    const builtAt = Number(fs.readFileSync(path.join(staging, 'BUILT_AT'), 'utf8').trim());
+    assert.ok(Number.isInteger(builtAt) && Math.abs(builtAt - Date.parse(m.builtAt)) < 1000, `${key} BUILT_AT is the build time: ${builtAt}`);
     for (const shim of fs.readdirSync(path.join(REPO, 'shims'))) {
       const mode = fs.statSync(path.join(staging, 'shims', shim)).mode & 0o777;
       assert.strictEqual(mode, fs.statSync(path.join(REPO, 'shims', shim)).mode & 0o777, `shim ${shim} keeps its mode`);
@@ -140,7 +142,11 @@ async function main() {
   r = buildPayload(['--only', 'linux-arm64']);
   assert.strictEqual(r.status, 0);
   m = readManifest();
-  assert.deepStrictEqual(m.platforms, firstHashes, 'rebuild is deterministic; --only keeps the other platform');
+  // The hash is the payload's identity and is the same for the same content.
+  // The tarball's size is not compared for the rebuilt platform: it carries
+  // BUILT_AT and file times, and gzip's output length follows them.
+  assert.strictEqual(m.platforms['linux-arm64'].hash, firstHashes['linux-arm64'].hash, 'rebuild is deterministic');
+  assert.deepStrictEqual(m.platforms['linux-x64'], firstHashes['linux-x64'], '--only keeps the other platform');
   console.log('build-payload ok');
 
   // -- probe parsing ------------------------------------------------------

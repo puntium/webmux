@@ -6,9 +6,17 @@
 // Idempotent "make this payload the running server" step:
 //   - if the advert (~/.webmux/<name>.json) says this exact payload is
 //     already running, do nothing;
+//   - if it says another payload is running that speaks the same protocol
+//     and was built no earlier than this one, keep that one too (see
+//     keepRunning): two clients on different builds would otherwise replace
+//     each other's server on every connect, dropping every socket each time;
 //   - otherwise stop the old server (never the pty host — sessions live
 //     there and survive the swap) and start `webmux-host serve` detached;
 //   - wait for the new server's advert, then print it.
+//
+// `--replace` skips the second case (this payload becomes the server even
+// over a newer one). `--client <label>` names the caller in the server log.
+// remote-start.js has neither, nor the second case.
 //
 // Output contract: the LAST line on stdout is a single JSON object,
 //
@@ -82,6 +90,8 @@ type advert struct {
 	Socket      string
 	PayloadHash string
 	Pid         int
+	Protocol    int   // 0 when absent
+	BuiltAt     int64 // payload build time, ms since the epoch; 0 when absent
 }
 
 type starter struct {
@@ -89,8 +99,11 @@ type starter struct {
 	advertFile string
 	logFile    string
 	myHash     string
+	myBuiltAt  int64 // BUILT_AT of this payload; 0 when it has none
 	payloadDir string
 	exe        string
+	replace    bool   // --replace
+	client     string // --client, for the log
 }
 
 // failure carries a fail() message up to Main.
@@ -101,6 +114,7 @@ func (f failure) Error() string { return f.msg }
 // Main implements `webmux-host start [--name X]`.
 func Main(args []string) int {
 	name := protocol.DefaultName
+	replace, client := false, ""
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--name" {
 			i++
@@ -111,6 +125,15 @@ func Main(args []string) int {
 			}
 		} else if strings.HasPrefix(args[i], "--name=") {
 			name = strings.TrimPrefix(args[i], "--name=")
+		} else if args[i] == "--replace" {
+			replace = true
+		} else if args[i] == "--client" {
+			i++
+			if i < len(args) {
+				client = args[i]
+			}
+		} else if strings.HasPrefix(args[i], "--client=") {
+			client = strings.TrimPrefix(args[i], "--client=")
 		}
 	}
 
@@ -119,6 +142,8 @@ func Main(args []string) int {
 		name:       name,
 		advertFile: filepath.Join(webmuxDir, name+".json"),
 		logFile:    filepath.Join(webmuxDir, name+".server.log"),
+		replace:    replace,
+		client:     protocol.CleanLabel(client),
 	}
 
 	if !validName.MatchString(name) {
@@ -132,6 +157,7 @@ func Main(args []string) int {
 		if b, err := os.ReadFile(filepath.Join(s.payloadDir, "PAYLOAD_HASH")); err == nil {
 			s.myHash = strings.TrimSpace(string(b))
 		}
+		s.myBuiltAt = protocol.ReadBuiltAt(s.payloadDir)
 	}
 	if s.myHash == "" {
 		return s.fail("payload is missing PAYLOAD_HASH — not a built payload?")
@@ -201,7 +227,53 @@ func (s *starter) readAdvert() *advert {
 	if p, ok := fields["pid"].(float64); ok && p == float64(int(p)) {
 		a.Pid = int(p)
 	}
+	if p, ok := fields["protocol"].(float64); ok && p == float64(int(p)) {
+		a.Protocol = int(p)
+	}
+	if t, ok := fields["builtAt"].(float64); ok && t > 0 && t < 1e15 {
+		a.BuiltAt = int64(t)
+	}
 	return a
+}
+
+// keepRunning: the server the advert names is another payload, and it stays.
+// It must be alive and answering, speak this payload's pty-host protocol, and
+// have been built no earlier than this payload; a payload without a build
+// time (built before BUILT_AT existed) is older than any that has one, and
+// two without one replace each other as they always did.
+func (s *starter) keepRunning(a *advert) bool {
+	if s.replace || a == nil || a.PayloadHash == "" || a.PayloadHash == s.myHash {
+		return false
+	}
+	if a.Protocol != protocol.Protocol || a.BuiltAt == 0 || a.BuiltAt < s.myBuiltAt {
+		return false
+	}
+	return pidIsWebmuxServer(a.Pid) && socketAnswers(a.Socket)
+}
+
+func short(hash string) string {
+	if len(hash) > 12 {
+		return hash[:12]
+	}
+	return hash
+}
+
+// logLine appends one line to the server log (best effort).
+func (s *starter) logLine(format string, a ...any) {
+	f, err := os.OpenFile(s.logFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o666)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, format+"\n", a...)
+}
+
+// by is " by <client>" for the log, or nothing when the caller gave no name.
+func (s *starter) by() string {
+	if s.client == "" {
+		return ""
+	}
+	return " by " + s.client
 }
 
 // pidAlive is process.kill(pid, 0). Non-positive pids are never "alive":
@@ -380,7 +452,18 @@ func (s *starter) run(webmuxDir string) (*okResult, error) {
 	if a != nil && a.PayloadHash == s.myHash && pidIsWebmuxServer(a.Pid) && socketAnswers(a.Socket) {
 		return &okResult{OK: true, Action: "reuse", Advert: a.raw}, nil
 	}
+	if s.keepRunning(a) {
+		// Said once per connect of the older client: the line that tells two
+		// builds sharing a host apart from a server that keeps restarting.
+		s.logLine("%s remote-start: payload %s%s keeps the running server (payload %s, pid %d, built no earlier)",
+			protocol.LogTime(), short(s.myHash), s.by(), short(a.PayloadHash), a.Pid)
+		return &okResult{OK: true, Action: "reuse", Advert: a.raw}, nil
+	}
 
+	replacing := "nothing running"
+	if a != nil && a.Pid != 0 && pidIsWebmuxServer(a.Pid) {
+		replacing = fmt.Sprintf("replacing payload %s, pid %d", short(a.PayloadHash), a.Pid)
+	}
 	s.stopOldServer(a)
 
 	// Whatever the advert said, nothing of ours may be left holding the
@@ -405,12 +488,8 @@ func (s *starter) run(webmuxDir string) (*okResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	short := s.myHash
-	if len(short) > 12 {
-		short = short[:12]
-	}
-	fmt.Fprintf(log, "\n--- remote-start %s payload %s ---\n",
-		time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), short)
+	fmt.Fprintf(log, "\n--- remote-start %s payload %s%s (%s) ---\n",
+		protocol.LogTime(), short(s.myHash), s.by(), replacing)
 	cmd := serveCommand(s.exe)
 	cmd.Dir = s.payloadDir
 	cmd.Env = append(os.Environ(), "WEBMUX_PTYHOST="+s.name) // last one wins

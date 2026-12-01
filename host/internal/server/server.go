@@ -42,6 +42,7 @@ type Server struct {
 	devSocket   bool   // WEBMUX_SOCKET set: no advert
 	home        string
 	payloadHash string
+	builtAt     int64 // BUILT_AT of the payload this binary runs from; 0 = none
 	routeTable  []route
 
 	pasteMu      sync.Mutex
@@ -53,6 +54,8 @@ type Server struct {
 	clientsMu sync.Mutex
 	clients   map[*wsClient]struct{}            // every attached browser socket
 	bySession map[string]map[*wsClient]struct{} // session id -> sockets, for targeted delivery
+	clientSeq int64                             // last wsClient.seq handed out
+	lastSize  map[string]sessionSize            // session id -> the last resize forwarded
 
 	ln      net.Listener
 	httpSrv *http.Server
@@ -82,11 +85,25 @@ func readPayloadHash() string {
 	return "dev"
 }
 
+// readBuiltAt: the payload's BUILT_AT, next to the binary like PAYLOAD_HASH.
+func readBuiltAt() int64 {
+	exe, err := os.Executable()
+	if err != nil {
+		return 0
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	return protocol.ReadBuiltAt(filepath.Dir(exe))
+}
+
 // newServer reads the config (env vars only — a deployed payload has no
 // config file, and dev runs can export the same variables).
 func newServer() (*Server, error) {
 	s := &Server{
 		payloadHash: readPayloadHash(),
+		builtAt:     readBuiltAt(),
+		lastSize:    map[string]sessionSize{},
 		clients:     map[*wsClient]struct{}{},
 		bySession:   map[string]map[*wsClient]struct{}{},
 		quit:        make(chan struct{}),
@@ -168,6 +185,7 @@ func (s *Server) start() error {
 
 	s.httpSrv = &http.Server{
 		Handler:           s,
+		ConnContext:       connContext,
 		ReadHeaderTimeout: 60 * time.Second, // node's headersTimeout
 		IdleTimeout:       5 * time.Second,  // node's keepAliveTimeout
 	}
@@ -194,13 +212,19 @@ func (s *Server) start() error {
 	if err := os.MkdirAll(advertDir, 0o700); err != nil {
 		return err
 	}
-	advert := jsonBytes(map[string]any{
+	fields := map[string]any{
 		"socket":      s.httpSock,
 		"payloadHash": s.payloadHash,
 		"protocol":    protocol.Protocol,
 		"pid":         os.Getpid(),
 		"startedAt":   time.Now().UnixMilli(),
-	})
+	}
+	// When the payload was built: how a starter from another payload decides
+	// whether this server stays (start.keepRunning).
+	if s.builtAt > 0 {
+		fields["builtAt"] = s.builtAt
+	}
+	advert := jsonBytes(fields)
 	if err := os.WriteFile(filepath.Join(advertDir, s.hostName+".json"), append(advert, '\n'), 0o600); err != nil {
 		return err
 	}

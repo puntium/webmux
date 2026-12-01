@@ -17,6 +17,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -243,4 +245,42 @@ func EnsureHost(name string) (map[string]any, error) {
 		}
 	}
 	return nil, fmt.Errorf("pty host '%s' failed to start — see %s", name, logPath)
+}
+
+// ReadBuiltAt reads BUILT_AT next to a payload's binary: when
+// deploy/build-payload.js built the payload, in ms since the epoch. 0 when
+// the file is missing or not a time (a dev build, or a payload from before
+// the file existed).
+func ReadBuiltAt(payloadDir string) int64 {
+	b, err := os.ReadFile(filepath.Join(payloadDir, "BUILT_AT"))
+	if err != nil {
+		return 0
+	}
+	t, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil || t <= 0 || t >= 1e15 {
+		return 0
+	}
+	return t
+}
+
+// LogTime is the timestamp of a server-log line (UTC, ms).
+func LogTime() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+// CleanLabel makes a client-supplied name safe to print on one log line:
+// printable ASCII only, at most 80 bytes.
+func CleanLabel(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() >= 80 {
+			break
+		}
+		if r >= 0x20 && r < 0x7f && r != '"' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('?')
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

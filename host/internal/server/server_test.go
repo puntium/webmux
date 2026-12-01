@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,74 @@ func TestWebSocketAttach(t *testing.T) {
 		defer e.srv.clientsMu.Unlock()
 		return len(e.srv.clients) == 0
 	})
+}
+
+// Two clients on one session: the log says who attached, who changed the
+// size and who left, and /api/clients lists them.
+func TestClientsLogAndList(t *testing.T) {
+	var log bytes.Buffer
+	logMu.Lock()
+	old := logOut
+	logOut = &log
+	logMu.Unlock()
+	t.Cleanup(func() { logMu.Lock(); logOut = old; logMu.Unlock() })
+	logged := func() string { logMu.Lock(); defer logMu.Unlock(); return log.String() }
+
+	e := setup(t)
+	ctx := context.Background()
+	a := dialWS(t, e, "sess-0001&client="+q("desk gtk\n1.4"))
+	readWS(t, a)
+	a.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":90,"rows":44}`))
+	nextInput(t, e.host)
+	a.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":90,"rows":44}`)) // same size: no line
+	nextInput(t, e.host)
+	b := dialWS(t, e, "sess-0001") // no label: named by its User-Agent
+	readWS(t, b)
+	b.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":104,"rows":50}`))
+	nextInput(t, e.host)
+	b.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","cols":1.5,"rows":50}`)) // not a size: ignored
+	nextInput(t, e.host)
+	a.Write(ctx, websocket.MessageText, []byte(`{"type":"input","data":"x"}`))
+	nextInput(t, e.host)
+
+	var list []map[string]any
+	_, body := e.do("GET", "/api/clients", nil)
+	if err := json.Unmarshal(body, &list); err != nil || len(list) != 2 {
+		t.Fatalf("clients: %s", body)
+	}
+	ca, cb := list[0], list[1]
+	if ca["session"] != "sess-0001" || ca["label"] != "desk gtk?1.4" || ca["cols"] != 90.0 || ca["rows"] != 44.0 ||
+		ca["setsSize"] != false || ca["lastInputMs"] == nil || ca["resizes"] != 2.0 {
+		t.Fatalf("first client: %v", ca)
+	}
+	if cb["cols"] != 104.0 || cb["rows"] != 50.0 || cb["setsSize"] != true || cb["lastInputMs"] != nil ||
+		cb["resizes"] != 1.0 || cb["label"] == "" || cb["client"].(float64) != ca["client"].(float64)+1 {
+		t.Fatalf("second client: %v", cb)
+	}
+	if runtime.GOOS == "linux" && ca["peerPid"] != float64(os.Getpid()) {
+		t.Fatalf("peer pid: %v, want %d", ca["peerPid"], os.Getpid())
+	}
+
+	b.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, func() bool { return strings.Contains(logged(), "detach session sess-000") })
+	na, nb := int(ca["client"].(float64)), int(cb["client"].(float64))
+	for _, want := range []string{
+		fmt.Sprintf("attach session sess-000: client #%d \"desk gtk?1.4\"", na),
+		", alone\n",
+		fmt.Sprintf("resize session sess-000: size 90x44 by client #%d ", na),
+		fmt.Sprintf("attach session sess-000: client #%d ", nb),
+		fmt.Sprintf(", with #%d\n", na),
+		fmt.Sprintf("resize session sess-000: 90x44 (set by #%d) -> 104x50 by client #%d ", na, nb),
+		fmt.Sprintf("detach session sess-000: client #%d after ", nb),
+		", asked for 104x50, 1 left\n",
+	} {
+		if !strings.Contains(logged(), want) {
+			t.Fatalf("log lacks %q:\n%s", want, logged())
+		}
+	}
+	if n := strings.Count(logged(), "resize session"); n != 2 {
+		t.Fatalf("%d resize lines, want 2:\n%s", n, logged())
+	}
 }
 
 func TestBrowserCloseClosesHostConn(t *testing.T) {

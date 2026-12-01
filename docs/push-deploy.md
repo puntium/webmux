@@ -34,6 +34,13 @@ earlier clients pushed a node runtime plus a JS payload instead.
    advert }` or `{ ok: false, error, logTail }` (exit 1) — and:
    - if the advert (`~/.webmux/<instance>.json`) says this exact payload is
      already running, reuse it (a reconnect costs ~2s total);
+   - if it says another payload is running that speaks the same pty-host
+     protocol and was built no earlier than this one (`builtAt`, from the
+     payload's `BUILT_AT`), reuse that one as well, and say so in the
+     server log. Two clients on different builds would otherwise replace
+     each other's server on every connect, and each replacement drops every
+     socket of the other. A payload with no build time counts as older than
+     any that has one. `start --replace` skips this case;
    - otherwise SIGTERM the old **server** (never the pty host — sessions
      live there and survive every upgrade). The advert's pid is the first
      candidate; if the instance's canonical socket still answers afterwards
@@ -56,10 +63,11 @@ binary.
 
 ```
 ~/.webmux/
-  <instance>.json             advert: { socket, payloadHash, protocol, pid, startedAt }
-  <instance>.server.log       server stdout/stderr
+  <instance>.json             advert: { socket, payloadHash, protocol, pid, startedAt, builtAt }
+  <instance>.server.log       server stdout/stderr: each start (which payload, replacing what),
+                              each attach, detach and change of a session's size, by client
   dist/
-    payload/<hash>/           extracted payload: webmux-host, shims/, PAYLOAD_HASH
+    payload/<hash>/           extracted payload: webmux-host, shims/, PAYLOAD_HASH, BUILT_AT
     node/…                    left over from pre-native clients (unused now)
 ```
 
@@ -91,10 +99,12 @@ to `host/build.sh`, and `--only` builds just the platforms you have.
 locally on the `webmux://` scheme.
 
 Each payload hash is a deterministic content hash (sorted relative paths +
-file bytes, excluding `PAYLOAD_HASH`), stamped into `PAYLOAD_HASH`; the
-running server reports it back through its advert, which is how the client
-decides whether to re-push. Platforms have distinct hashes (their binaries
-differ), so they coexist on a shared `$HOME`.
+file bytes, excluding `PAYLOAD_HASH` and `BUILT_AT`), stamped into
+`PAYLOAD_HASH`; the running server reports it back through its advert, which
+is how the client decides whether to re-push. Platforms have distinct hashes
+(their binaries differ), so they coexist on a shared `$HOME`. `BUILT_AT` is
+when `build-payload.js` ran (ms since the epoch); it orders two payloads
+that meet on one host (step 4) and is not part of the hash.
 
 Rebuild after changing anything under `host/` or `shims/`, or the app will
 keep deploying the stale payload it has.
@@ -125,6 +135,8 @@ detection degrades gracefully (image pastes fall back to path-typing), and
 ## Versioning
 
 - **Payload**: content hash, compared advert-vs-client on every connect.
+  Of two different payloads on the same protocol, the one built later
+  serves; the older client uses it.
 - **Pty-host protocol**: `PROTOCOL` (`ptyhost-client.js`, and its Go port in
   `host/internal/protocol`), baked into the
   pty-host socket name for versions > 1. Bump it on incompatible control

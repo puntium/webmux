@@ -156,13 +156,25 @@ Everything in `server.js` 1:1, same paths, same JSON, same status codes,
 same CORS behavior (permissive on every response, OPTIONS preflight), same
 limits. Listens on the unix socket `<runDir>/<name>.http.sock` (0600) or
 `$WEBMUX_SOCKET`; same EADDRINUSE dance; writes the advert
-`~/.webmux/<name>.json` `{socket, payloadHash, protocol, pid, startedAt}`
-unless `WEBMUX_SOCKET` is set. `payloadHash` comes from a `PAYLOAD_HASH`
-file next to the binary, else `dev`.
+`~/.webmux/<name>.json` `{socket, payloadHash, protocol, pid, startedAt,
+builtAt}` unless `WEBMUX_SOCKET` is set. `payloadHash` comes from a
+`PAYLOAD_HASH` file next to the binary, else `dev`; `builtAt` from
+`BUILT_AT`, left out when there is none.
+
+Not in `server.js`: who is attached. A session has one size and the last
+`resize` wins, whichever client sent it, so a second client on the same
+session shows only as terminals of the wrong size. The server logs a line
+per attach, per detach and per change of a session's size, naming the
+client (`#N`, its `client=<label>` from the `/ws` URL or else its
+User-Agent, and the pid at the other end of its socket, which over ssh is
+its sshd session), and `GET /api/clients` lists every attached socket with
+the size it last asked for, the age of its last input and whether its
+resize was the last one forwarded (`internal/server/clients.go`).
 
 Routes (read `server.js` for bodies; this is the checklist):
 `GET /api/health` (whatever `server.js` serves at its health/identity route),
-`GET|POST /api/sessions`, `DELETE /api/sessions/:id`, `POST /api/paste`,
+`GET|POST /api/sessions`, `DELETE /api/sessions/:id`, `GET /api/clients`,
+`POST /api/paste`,
 `GET /api/fs/list`, `GET /api/fs/preview` (incl. the zip central-directory
 listing → `archive/zip`), `GET /api/fs/watch` (SSE, `fsnotify` on the
 directory, non-recursive, ~100 ms coalescing, 25 s comment keepalive,
@@ -362,7 +374,7 @@ node electron/test/lan.js && node electron/test/harness.js && node electron/test
   framing and control (protocol); daemon end-to-end, CLI, EADDRINUSE,
   mirror smoke, primary and alt-screen snapshots, UTF-8 splitting
   (ptyhost); every route, WS bridge, spool, paste, SSE against a fake pty
-  host (server); started/reuse/replace/SIGKILL/stale advert/legacy node
+  host (server); started/reuse/replace/keep a newer server/SIGKILL/stale advert/legacy node
   server/log tail/timeout with the test binary as a fake `serve` (start).
 - `host/test/e2e.js`: starts a server (`E2E_SERVER_CMD`, default
   `host/dist/webmux-host-linux-x64 serve`) on a private `WEBMUX_SOCKET` in an

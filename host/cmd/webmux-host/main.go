@@ -19,7 +19,7 @@ import (
 const usage = `usage:
   webmux-host ptyhost [--name X] [ping|list|shutdown]
   webmux-host serve
-  webmux-host start [--name X]
+  webmux-host start [--name X] [--replace] [--client LABEL]
   webmux-host version
 `
 

@@ -174,6 +174,7 @@ Test has the details and the performance tooling.
 make host                               # or: cd host && nix develop . -c ./build.sh --host-only
 host/dist/webmux-host-linux-x64 serve   # listens on $XDG_RUNTIME_DIR/webmux/default.http.sock
 curl --unix-socket $XDG_RUNTIME_DIR/webmux/default.http.sock http://localhost/api/sessions
+curl --unix-socket $XDG_RUNTIME_DIR/webmux/default.http.sock http://localhost/api/clients   # who is attached, and who set each size
 ```
 
 The legacy node reference runs the same way (`make deps` — needs make and
