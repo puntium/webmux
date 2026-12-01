@@ -611,6 +611,12 @@ shell. A local host for tests needs no ssh:
     misses keep counting (`probe missed (4/3)`); the host stays
     "connected". An idle host, with nothing arriving, is still
     reconnected after three misses.
+79. A window resize (and any width-setting or cell-width refit) snaps the
+    strip's horizontal scroll immediately to a column-aligned stop
+    (`clampScroll(col.x - pad)`) instead of leaving `scroll` stranded
+    between columns whenever the focused column still happens to fit
+    (2026-12-01). The snap keeps the focused column whole and preserves
+    the leftmost anchored column where possible. Adds to L-16.
 
 (Add to this list; do not silently differ.)
 
