@@ -65,7 +65,12 @@ final class LiveTerminalTests: XCTestCase {
         pane.frame = window.contentView?.bounds ?? .zero
         pane.autoresizingMask = [.width, .height]
         window.contentView?.addSubview(pane)
-        window.makeKeyAndOrderFront(nil)
+        // The window stays off screen (as in the workspace and files live tests): a
+        // window that appears and vanishes per test gets in the way of whoever is
+        // using the machine. WEBMUX_TEST_SHOW_WINDOW=1 puts it on screen to watch a test.
+        if ProcessInfo.processInfo.environment["WEBMUX_TEST_SHOW_WINDOW"] == "1" {
+            window.makeKeyAndOrderFront(nil)
+        }
         window.makeFirstResponder(pane)
         self.window = window
         self.pane = pane

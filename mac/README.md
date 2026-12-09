@@ -139,6 +139,10 @@ cd mac && swift test                       # everything (about 50 s; 343 tests o
 cd mac && swift test --filter WebmuxTerminalTests   # one bundle
 ```
 
+The live tests keep their windows off screen, so a run does not disturb the
+desktop. `WEBMUX_TEST_SHOW_WINDOW=1 swift test --filter WebmuxTerminalTests`
+puts the terminal tests' window on screen to watch one.
+
 `swift test` runs the bundles as separate processes. Two of them need more
 than the package: `WebmuxHostTests.LiveTests` starts its own isolated Darwin
 dev host (`scripts/dev-host.sh run host-tests`, instance name `host-tests`,
