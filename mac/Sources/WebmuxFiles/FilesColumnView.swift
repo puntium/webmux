@@ -1,4 +1,5 @@
-// One listing column of the Miller view (F-04…F-13): an NSTableView of the
+// One listing column of the Miller view (F-04…F-13): a bar with the folder's
+// name and an upload button (GTK deviation 74), then an NSTableView of the
 // directory's entries inside its own scroll view, with the on-path or
 // cursor highlight, the `(empty)` / `(list truncated)` / error messages,
 // the cursor row's Rename and Delete buttons, the inline rename field
@@ -31,6 +32,8 @@ protocol FilesColumnDelegate: AnyObject {
     /// `newName` nil: cancelled.
     func column(_ col: FilesColumnView, renameFinished old: String, newName: String?)
     func column(_ col: FilesColumnView, dropped urls: [URL])
+    /// The bar's upload button: choose local files or folders for this folder.
+    func columnRequestsUpload(_ col: FilesColumnView)
 }
 
 /// A table that never takes the keyboard focus: the pane is the responder.
@@ -118,6 +121,8 @@ final class FilesColumnView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     static let maxWidth: CGFloat = 420
     static let chrome: CGFloat = 72
     static let rowFont = NSFont.systemFont(ofSize: 12.5)
+    /// The bar on top: the folder's name and the upload button.
+    static let barHeight: CGFloat = 22
 
     let dir: String
     weak var delegate: FilesColumnDelegate?
@@ -128,6 +133,9 @@ final class FilesColumnView: NSView, NSTableViewDataSource, NSTableViewDelegate,
 
     let scroll = NSScrollView()
     let table = ColumnTableView()
+    private let bar = NSView()
+    let barTitle = NSTextField(labelWithString: "")
+    let uploadButton = NSButton(title: "", target: nil, action: nil)
     private let message = NSTextField(wrappingLabelWithString: "")
     private let footer = NSTextField(labelWithString: "")
     private var dropHighlighted = false { didSet { needsDisplay = true } }
@@ -168,6 +176,38 @@ final class FilesColumnView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
+        // The bar (GTK deviation 74): the folder's name, its whole path as the
+        // tooltip, and a button that uploads into this folder what the user
+        // picks in the open panel.
+        let folder = FilesPaths.base(dir)
+        barTitle.stringValue = folder.isEmpty ? dir : folder
+        barTitle.toolTip = dir
+        barTitle.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        barTitle.textColor = .secondaryLabelColor
+        barTitle.lineBreakMode = .byTruncatingMiddle
+        barTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        barTitle.translatesAutoresizingMaskIntoConstraints = false
+        uploadButton.image = NSImage(systemSymbolName: "arrow.up.to.line", accessibilityDescription: "Upload")
+        uploadButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+        uploadButton.toolTip = "Upload files or folders to \(barTitle.stringValue)…"
+        uploadButton.isBordered = false
+        uploadButton.bezelStyle = .inline
+        uploadButton.imagePosition = .imageOnly
+        uploadButton.contentTintColor = .secondaryLabelColor
+        uploadButton.refusesFirstResponder = true
+        uploadButton.target = self
+        uploadButton.action = #selector(uploadClicked(_:))
+        uploadButton.setContentHuggingPriority(.required, for: .horizontal)
+        uploadButton.translatesAutoresizingMaskIntoConstraints = false
+        let rule = NSBox()
+        rule.boxType = .separator
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(barTitle)
+        bar.addSubview(uploadButton)
+        bar.addSubview(rule)
+        addSubview(bar)
+
         for l in [message, footer] {
             l.font = Self.italic(Self.rowFont)
             l.textColor = .secondaryLabelColor
@@ -180,14 +220,26 @@ final class FilesColumnView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         footer.lineBreakMode = .byTruncatingTail
 
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: Self.barHeight),
+            barTitle.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 8),
+            barTitle.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            uploadButton.leadingAnchor.constraint(greaterThanOrEqualTo: barTitle.trailingAnchor, constant: 4),
+            uploadButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -6),
+            uploadButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            rule.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            rule.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
             footer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             footer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            message.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            message.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 4),
             message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             message.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
         ])
@@ -339,6 +391,7 @@ final class FilesColumnView: NSView, NSTableViewDataSource, NSTableViewDelegate,
         delegate?.column(self, clicked: entries[r].name)
     }
 
+    @objc private func uploadClicked(_ sender: Any?) { delegate?.columnRequestsUpload(self) }
     @objc private func renameClicked(_ sender: Any?) { delegate?.columnRequestsRename(self) }
     @objc private func deleteClicked(_ sender: Any?) { delegate?.columnRequestsDelete(self) }
 

@@ -58,6 +58,10 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try ServerFrame(json: "{\"mode\":\"path\",\"path\":\"/tmp/p.png\",\"type\":\"paste-result\"}"), .pasteResult(mode: "path", path: "/tmp/p.png"))
         XCTAssertEqual(try ServerFrame(json: "{\"type\":\"paste-result\",\"mode\":\"claude\"}"), .pasteResult(mode: "claude", path: nil))
         XCTAssertEqual(try ServerFrame(json: "{\"id\":\"open-1-0\",\"type\":\"open-url\",\"url\":\"https://x.y/\"}"), .openURL(url: "https://x.y/", id: "open-1-0"))
+        XCTAssertEqual(try ServerFrame(json: "{\"type\":\"notification\",\"session\":\"abc\",\"id\":\"n1\",\"title\":\"\",\"body\":\"built\",\"age\":31000}"),
+                       .notification(HostNotification(session: "abc", id: "n1", title: "", body: "built", ageMs: 31000)))
+        XCTAssertEqual(try ServerFrame(json: "{\"type\":\"notification\",\"age\":-5}"),
+                       .notification(HostNotification(session: "", id: "", title: "", body: "", ageMs: 0)))
         XCTAssertEqual(try ServerFrame(json: "{\"type\":\"wat\"}"), .unknown(type: "wat"))
         // Lenient numbers: floats truncate, strings parse, out-of-range dims are 0.
         XCTAssertEqual(try ServerFrame(json: "{\"type\":\"snapshot\",\"cols\":80.9,\"rows\":70000,\"pid\":\"12\"}"),
@@ -76,7 +80,8 @@ final class ProtocolTests: XCTestCase {
         let frames: [ServerFrame] = [
             .snapshot(Snapshot(data: "x", cols: 1, rows: 2, title: "t", pid: 3)), .output("o"), .title("t"),
             .sessionTitle(session: "s", title: "t"), .exit(code: 1), .error(message: "m"),
-            .pasteResult(mode: "path", path: "/p"), .openURL(url: "u", id: "i"), .unknown(type: "z"),
+            .pasteResult(mode: "path", path: "/p"), .openURL(url: "u", id: "i"),
+            .notification(HostNotification(session: "s", id: "n", title: "t", body: "b", ageMs: 5)), .unknown(type: "z"),
         ]
         for f in frames {
             let data = try JSONEncoder().encode(f)

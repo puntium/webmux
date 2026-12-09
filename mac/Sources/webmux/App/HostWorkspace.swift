@@ -7,7 +7,8 @@
 //   controller.onLog            → the engine's connection log under the host name (G-*)
 //   controller.onSummaryChanged → HostContentView.paneCount / isOffline, HostHub.setOffline (S-12)
 //   controller.onPaneCreated    → a terminal pane's chooser/status relays (TerminalPaneDelegate):
-//                                 chooseLink → LinkChooser (M-04), status → the HUD
+//                                 chooseLink → LinkChooser (M-04), status → the HUD,
+//                                 notification → onNotification (the AppDelegate shows it)
 //   Settings (min/max cols, fade) → controller.settings, live
 import AppKit
 import os
@@ -28,6 +29,9 @@ final class HostWorkspace {
     private let window: () -> NSWindow?
     /// The hub's offline flag (nil in dev mode).
     var onOffline: ((String, Bool) -> Void)?
+    /// A program in `session` on this host asked for a desktop notification
+    /// (`paneTitle`: the title of the pane showing that session, if any).
+    var onNotification: ((_ session: String, _ title: String, _ paneTitle: String?, _ body: String) -> Void)?
 
     init(hostView: HostContentView, connection: WorkspaceConnection, ghostty: Ghostty.App, layoutURL: URL?,
          settings: Settings?, engine: ConnectionEngine?, window: @escaping () -> NSWindow?) {
@@ -95,6 +99,11 @@ final class HostWorkspace {
         let name = self.name
         let window = self.window
         t.onStatus = { text in StatusHUD.show(text, from: name, in: window()) }
+        t.onNotification = { [weak self] session, title, body in
+            guard let self else { return }
+            // OSC 9 has no title: the session's pane title stands in.
+            self.onNotification?(session, title, self.controller.pane(id: session)?.title, body)
+        }
         t.onChooseLink = { url, kind in
             // The relay (xdg-open on the host) lets the URL decide its buttons;
             // mailto/other are what the terminal classified.

@@ -23,6 +23,24 @@ public enum WorkspaceMetrics {
     public static let titleBarHeight: Double = 22
 }
 
+/// Which panes draw: one scrolled out of the strip's viewport stops rendering
+/// (`WorkspacePane.setInView`). Port of workspace.zig `updateInView`.
+public enum InView {
+    /// How far outside the viewport a pane still counts as in view (points): a
+    /// pan by hand has no target to look ahead to, and a pane that resumes
+    /// needs a frame or two to be current.
+    public static let margin: Double = 240
+
+    /// True if a pane spanning `x ..< x + width` (strip space) is in view: in
+    /// the viewport as scrolled now, widened by the margin, or in the viewport
+    /// a running chase will end on (`target`; pass `scroll` when none runs).
+    public static func contains(x: Double, width: Double, scroll: Double, target: Double, viewport: Double) -> Bool {
+        let x0 = x - margin
+        let x1 = x + width + margin
+        return (x1 > scroll && x0 < scroll + viewport) || (x1 > target && x0 < target + viewport)
+    }
+}
+
 public struct PaneSlot: Equatable, Sendable {
     public let col: Int
     public let row: Int

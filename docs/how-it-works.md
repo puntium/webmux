@@ -202,7 +202,10 @@ The GTK client implements this (the notification goes to
 `org.freedesktop.Notifications`; without a title, the pane's title is
 used). A click on the notification raises the window, brings the
 session's host to the front and focuses its pane, which scrolls it into
-view. The Electron and macOS clients ignore the frame for now. OSC 99
+view. The macOS client implements it too (Notification Center, the same
+click; it does not show a notification from the pane the user is looking
+at, see [macos-client.md](macos-client.md) deviation 31). The Electron
+client ignores the frame for now. OSC 99
 (kitty's protocol) is not handled.
 
 ## Image paste

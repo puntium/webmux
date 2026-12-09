@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: SettingsWindowController?
     private var logWindow: LogWindowController?
     private var control: ControlServer?
+    /// Desktop notifications from the hosts' sessions (OSC 9 / OSC 777).
+    let notifications = DesktopNotifications()
     private var observers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
     /// One workspace per connected host (and the dev host), creation order.
@@ -69,6 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.hub = hub
             window.onHostSelected = { [weak hub] name in hub?.show(name, user: true) }
             engine.log.info(nil, "ui ready", [LogField("mode", AppEnvironment.isDevMode ? "dev" : "normal")])
+        }
+
+        notifications.onClick = { [weak self] target in self?.revealPane(conn: target.conn, pane: target.pane) }
+        notifications.isWatching = { [weak self] target in
+            guard let self, NSApp.isActive, let front = self.mainWindow?.frontView, front.name == target.conn,
+                  self.mainWindow?.window?.isKeyWindow == true else { return false }
+            return front.workspace?.controller.layout.focused == target.pane
         }
 
         // The file-browser pane kind, once for every workspace.
@@ -276,6 +285,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for ws in workspaces { ws.apply(settings: s) }
     }
 
+    /// Bring the app and its window to the front showing a connection with
+    /// one of its panes focused and scrolled into view, as a click on that
+    /// pane in the host's pill does (a click on a desktop notification). An
+    /// unknown pane still shows the connection; an unknown connection only
+    /// raises the window.
+    func revealPane(conn: String, pane: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.window?.makeKeyAndOrderFront(nil)
+        guard let window = mainWindow else { return }
+        if window.frontView?.name != conn {
+            if let dev = devHostView, dev.name == conn {
+                window.showHost(dev)
+                refreshHosts()
+            } else {
+                hub?.show(conn, user: true)
+            }
+        }
+        guard window.frontView?.name == conn else { return }
+        window.frontWorkspace?.setFocus(pane, keyboard: true)
+    }
+
     // MARK: Workspace per connection
 
     /// A connection reached `connected`: `view.socketPath` is the tunnel's
@@ -302,12 +332,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             workspaces.removeAll { $0 === old }
         }
         let slug = view.slug ?? Profile.hostSlug(host: view.name, instance: "")
+        let name = view.name
         let layoutURL = URL(fileURLWithPath: AppEnvironment.paths().layoutDir).appendingPathComponent("\(slug).json")
         let ws = HostWorkspace(
             hostView: view,
             connection: WorkspaceConnection(socketPath: socket, name: view.name, slug: slug),
             ghostty: ghostty, layoutURL: layoutURL, settings: engine?.settings, engine: engine,
             window: { [weak self] in self?.mainWindow?.window })
+        ws.onNotification = { [weak self] session, title, paneTitle, body in
+            self?.notifications.show(conn: name, pane: session, title: title, paneTitle: paneTitle, body: body)
+        }
         ws.onOffline = { [weak self, weak view] name, offline in
             self?.hub?.setOffline(name, offline)
             if let self, view != nil, view === self.devHostView { self.refreshHosts() }

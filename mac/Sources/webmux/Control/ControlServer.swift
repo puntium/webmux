@@ -191,6 +191,8 @@ struct ControlCommands {
         "resize {w, h}: set the window's content size in points",
         "wait {ms} | {contains, timeout_ms}",
         "screenshot {path}: PNG of the window (best effort; needs Screen Recording)",
+        "notify-dump {clear?}: the most recent desktop notifications (conn, pane, title, body, sent), oldest first",
+        "notify-click {index?}: a click on notification `index` of notify-dump (default: the latest)",
         "quit",
     ]
 
@@ -206,6 +208,18 @@ struct ControlCommands {
         case "text": return text(obj)
         case "resize": return resize(obj)
         case "screenshot": return screenshot(obj)
+        case "notify-dump":
+            if obj["clear"] as? Bool == true { app.notifications.clearRecent() }
+            return ["ok": true, "shown": app.notifications.recent.map {
+                ["conn": $0.target.conn, "pane": $0.target.pane, "title": $0.title, "body": $0.body, "sent": $0.sent] as [String: Any]
+            }]
+        case "notify-click":
+            let recent = app.notifications.recent
+            guard !recent.isEmpty else { return ["ok": false, "error": "no notifications"] }
+            let i = (obj["index"] as? Int) ?? recent.count - 1
+            guard i >= 0, i < recent.count else { return ["ok": false, "error": "index out of range"] }
+            app.notifications.clicked(recent[i].target)
+            return ["ok": true]
         case "quit":
             DispatchQueue.main.async { NSApp.terminate(nil) }
             return ["ok": true]
@@ -298,6 +312,7 @@ struct ControlCommands {
                     d["title"] = info.title
                     d["box"] = ["x": info.box.x, "y": info.box.y, "w": info.box.w, "h": info.box.h]
                     d["placeholder"] = info.placeholder
+                    d["inView"] = info.inView
                 }
                 switch ws.pane(id: p.id) {
                 case let t as TerminalPane:

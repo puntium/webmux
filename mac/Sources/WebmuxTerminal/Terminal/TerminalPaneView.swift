@@ -15,7 +15,11 @@
 //              core underlines URLs on hover by itself (the config's link rule) and
 //              its own link clicks (⌘-click, ⌘-click on a non-http OSC 8) arrive as
 //              `.ghosttyOpenURL`; mailto:/other schemes and the host's `open-url` relay
-//              (deduped by id, C-11) go to `chooseLink`.
+//              (deduped by id, C-11) go to `chooseLink`, except a relay that only
+//              repeats a click just acted on (`ClickedLink`).
+//   notify     the host's `notification` frames (OSC 9 / OSC 777 in any session):
+//              once per id per host and only while fresh (`notificationReplayMs`),
+//              handed to the delegate, which shows them.
 //   Alt+click  moves the shell cursor to the clicked cell by arrow keys (T-20), done
 //              by the fork from the core's cursor state (`ghostty_surface_webmux_alt_click`).
 //   clipboard  OSC 52 writes land on the pasteboard (Ghostty.App) and show a status;
@@ -41,11 +45,16 @@ public protocol TerminalPaneDelegate: WebmuxSurfaceDelegate {
     /// A status message for the HUD, in the Electron client's wording
     /// (`link copied`, `uploading pasted image…`, `pasted image → <path>`, …).
     func terminalPane(_ pane: TerminalPaneView, status message: String)
+    /// A program in `session` (any session of this pane's host, not necessarily
+    /// this pane's) asked for a desktop notification. Already deduped and fresh;
+    /// `title` is empty for OSC 9.
+    func terminalPane(_ pane: TerminalPaneView, notificationFrom session: String, title: String, body: String)
 }
 
 public extension TerminalPaneDelegate {
     func terminalPane(_ pane: TerminalPaneView, chooseLink url: String, kind: LinkKind) {}
     func terminalPane(_ pane: TerminalPaneView, status message: String) {}
+    func terminalPane(_ pane: TerminalPaneView, notificationFrom session: String, title: String, body: String) {}
 }
 
 @MainActor
@@ -54,6 +63,14 @@ public class TerminalPaneView: WebmuxSurfaceView {
 
     /// T-37/S-10: how long an exited pane stays before the workspace removes it.
     nonisolated public static let exitCloseDelay: TimeInterval = 1.2
+
+    /// A notification older than this when it arrives is not shown: the host
+    /// repeats a session's latest one on every attach, and only one that fired
+    /// while the client was briefly away is still news.
+    nonisolated public static let notificationReplayMs: Int64 = 30_000
+
+    /// Whether a `notification` frame of this age is shown.
+    nonisolated public static func notificationIsFresh(ageMs: Int64) -> Bool { ageMs <= notificationReplayMs }
 
     private var paneDelegate: TerminalPaneDelegate? { delegate as? TerminalPaneDelegate }
 
@@ -412,9 +429,23 @@ public class TerminalPaneView: WebmuxSurfaceView {
             default: break
             }
         case let .openURL(url, id):
-            // C-11: the chooser, once per id per host.
-            guard OpenURLDedupe.shared.shouldShow(id: id, host: socketPath) else { return }
+            // C-11: the chooser, once per id per host, unless the program is
+            // answering a click the client already opened or copied.
+            guard HostFrameDedupe.shared.shouldShow(id: id, host: socketPath) else { return }
+            if ClickedLink.shared.take(url) {
+                Self.logger.info("link request dropped: the click on it was already acted on")
+                return
+            }
             paneDelegate?.terminalPane(self, chooseLink: url, kind: .relay)
+        case let .notification(session, id, title, body, ageMs):
+            // Once per id: it arrives on every pane's socket when it fires, and
+            // again whenever its session is attached anew.
+            guard HostFrameDedupe.shared.shouldShow(id: id, host: socketPath) else { return }
+            guard Self.notificationIsFresh(ageMs: ageMs) else {
+                Self.logger.debug("notification \(id, privacy: .public) of session \(session, privacy: .public) is \(ageMs) ms old; not shown")
+                return
+            }
+            paneDelegate?.terminalPane(self, notificationFrom: session, title: title, body: body)
         default:
             break
         }
@@ -589,6 +620,7 @@ public class TerminalPaneView: WebmuxSurfaceView {
         let kind = LinkKind(url: url)
         switch kind {
         case .http:
+            ClickedLink.shared.note(url)
             if shift {
                 let pb = NSPasteboard.general
                 pb.clearContents()

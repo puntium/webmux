@@ -7,6 +7,25 @@ import XCTest
 @testable import WebmuxWorkspace
 import WebmuxLayout
 
+final class InViewTests: XCTestCase {
+    func testAPaneDrawsNearTheViewportOrTheChaseTarget() {
+        let vw = 1000.0
+        func inView(_ x: Double, scroll: Double, target: Double? = nil) -> Bool {
+            InView.contains(x: x, width: 500, scroll: scroll, target: target ?? scroll, viewport: vw)
+        }
+        XCTAssertTrue(inView(0, scroll: 0))
+        XCTAssertTrue(inView(900, scroll: 0), "partly on screen")
+        XCTAssertTrue(inView(1000 + InView.margin - 1, scroll: 0), "within the margin to the right")
+        XCTAssertFalse(inView(1000 + InView.margin, scroll: 0))
+        XCTAssertTrue(inView(0, scroll: 500 + InView.margin - 1), "within the margin to the left")
+        XCTAssertFalse(inView(0, scroll: 500 + InView.margin))
+        // What a chase is heading for draws before it shows; where it left from still does.
+        XCTAssertTrue(inView(3000, scroll: 0, target: 2500))
+        XCTAssertTrue(inView(0, scroll: 0, target: 2500))
+        XCTAssertFalse(inView(1500, scroll: 0, target: 2500))
+    }
+}
+
 final class AnimationTests: XCTestCase {
     func testMoveEaseMatchesTheCSSCurve() {
         XCTAssertEqual(StripAnimation.moveEase(0), 0)

@@ -25,6 +25,10 @@ final class LiveTerminalTests: XCTestCase {
         var statuses: [String] = []
         var chosen: [(url: String, kind: LinkKind)] = []
         var exitCode: Int64?
+        var notifications: [(session: String, title: String, body: String)] = []
+        func terminalPane(_ pane: TerminalPaneView, notificationFrom session: String, title: String, body: String) {
+            notifications.append((session, title, body))
+        }
         func terminalPane(_ pane: TerminalPaneView, status message: String) { statuses.append(message) }
         func terminalPane(_ pane: TerminalPaneView, chooseLink url: String, kind: LinkKind) { chosen.append((url, kind)) }
         func surface(_ view: WebmuxSurfaceView, didExitWithCode code: Int64) { exitCode = code }
@@ -293,6 +297,45 @@ final class LiveTerminalTests: XCTestCase {
         _ = pane
     }
 
+    /// OSC 9 and OSC 777 in the session come back from the host as
+    /// `notification` frames: shown once each, with the session they are from.
+    func testDesktopNotificationsFromTheHost() throws {
+        guard let pane else { return }
+        try run("printf '\\033]9;wm-built\\007'; echo n-one", expect: "n-one")
+        try waitUntil("OSC 9 notification", timeout: 5) { self.recorder.notifications.count == 1 }
+        XCTAssertEqual(recorder.notifications[0].session, sessionId)
+        XCTAssertEqual(recorder.notifications[0].title, "", "OSC 9 has no title")
+        XCTAssertEqual(recorder.notifications[0].body, "wm-built")
+        try run("printf '\\033]777;notify;wm-title;wm-body\\007'; echo n-two", expect: "n-two")
+        try waitUntil("OSC 777 notification", timeout: 5) { self.recorder.notifications.count == 2 }
+        XCTAssertEqual(recorder.notifications[1].title, "wm-title")
+        XCTAssertEqual(recorder.notifications[1].body, "wm-body")
+        // The frames as the backend delivered them: one id each.
+        let ids = events.compactMap { e -> String? in
+            if case let .notification(_, id, _, _, _) = e { return id }
+            return nil
+        }
+        XCTAssertEqual(Set(ids).count, 2, "\(ids)")
+        _ = pane
+    }
+
+    /// Out of view the renderer is paused and the output still parsed; back in
+    /// view the pane is current.
+    func testOutOfViewPausesRenderingNotTheTerminal() throws {
+        guard let pane else { return }
+        XCTAssertTrue(pane.isInView)
+        pane.setInView(false)
+        XCTAssertFalse(pane.isInView)
+        try run("echo paused-$((20+3))", expect: "paused-23")
+        // A resize while paused is taken at once.
+        let before = pane.grid
+        window?.setContentSize(NSSize(width: 900, height: 420))
+        try waitUntil("resize while out of view", timeout: 5) { pane.grid.cols > before.cols }
+        pane.setInView(true)
+        XCTAssertTrue(pane.isInView)
+        try run("echo resumed-$((40+2))", expect: "resumed-42")
+    }
+
     func testLinkDetectionUnderThePointer() throws {
         guard let pane else { return }
         try run("echo see https://ex.invalid/path?q=1, ok", expect: "ok")
@@ -314,8 +357,8 @@ final class LiveTerminalTests: XCTestCase {
         // The relay: once per id (C-11).
         pane.onEvent = nil
         pane.delegate = recorder
-        XCTAssertTrue(OpenURLDedupe.shared.shouldShow(id: "live-1", host: socket))
-        XCTAssertFalse(OpenURLDedupe.shared.shouldShow(id: "live-1", host: socket))
+        XCTAssertTrue(HostFrameDedupe.shared.shouldShow(id: "live-1", host: socket))
+        XCTAssertFalse(HostFrameDedupe.shared.shouldShow(id: "live-1", host: socket))
     }
 
     /// A mouse event over the pane at a point in view coordinates.

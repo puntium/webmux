@@ -209,7 +209,8 @@ final class FilesPaneLiveTests: XCTestCase {
         // Rename to a taken name fails with the host's message.
         h.key("r")
         h.pane.commitRename("b.md")
-        try await h.wait("rename failed") { h.statuses.last == "rename failed: name already taken" }
+        // Idle too: the failure drops the listing, and Delete needs the new one.
+        try await h.wait("rename failed") { h.statuses.last == "rename failed: name already taken" && h.pane.isIdle }
 
         // A cancelled rename changes nothing.
         h.key("r")
@@ -275,6 +276,46 @@ final class FilesPaneLiveTests: XCTestCase {
 
         h.pane.upload(urls: [], toDir: dir)
         XCTAssertEqual(h.statuses.last, "nothing to upload")
+    }
+
+    /// GTK deviation 74: every listing column has a bar with the folder's
+    /// name and an upload button for that folder.
+    @MainActor
+    func testColumnBarUploadsIntoItsFolder() async throws {
+        let a = try await api()
+        let dir = try fixture()
+        try FileManager.default.createDirectory(atPath: "\(dir)/sub", withIntermediateDirectories: true)
+        let h = PaneHarness(api: a, dir: dir, cursor: "sub")
+        defer { h.close() }
+        try await h.waitIdle()
+        try await h.wait("both columns") { h.pane.column(showing: dir) != nil && h.pane.column(showing: "\(dir)/sub") != nil }
+        guard let parent = h.pane.column(showing: dir), let sub = h.pane.column(showing: "\(dir)/sub") else { return XCTFail("no columns") }
+        XCTAssertEqual(parent.barTitle.stringValue, (dir as NSString).lastPathComponent)
+        XCTAssertEqual(parent.barTitle.toolTip, dir)
+        XCTAssertEqual(sub.barTitle.stringValue, "sub")
+        XCTAssertEqual(parent.bounds.height - parent.scroll.frame.maxY, FilesColumnView.barHeight, accuracy: 0.5, "the rows start under the bar")
+
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent("wm-bar-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+        try "picked".write(to: local.appendingPathComponent("picked.txt"), atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: local) }
+        var asked: [String] = []
+        var pick: [URL] = []
+        h.pane.chooseUploads = { dir, done in
+            asked.append(dir)
+            done(pick)
+        }
+        // A dismissed chooser does nothing.
+        let before = h.statuses.count
+        sub.uploadButton.performClick(nil)
+        XCTAssertEqual(asked, ["\(dir)/sub"])
+        XCTAssertEqual(h.statuses.count, before)
+        // What is picked uploads into the column's folder, as a drop on it does.
+        pick = [local.appendingPathComponent("picked.txt")]
+        sub.uploadButton.performClick(nil)
+        try await h.wait("uploaded") { h.statuses.contains("uploaded 1 file(s) → \(dir)/sub") && h.pane.isIdle }
+        XCTAssertEqual(try String(contentsOfFile: "\(dir)/sub/picked.txt", encoding: .utf8), "picked")
+        XCTAssertEqual(h.pane.cursor, "picked.txt")
     }
 
     @MainActor

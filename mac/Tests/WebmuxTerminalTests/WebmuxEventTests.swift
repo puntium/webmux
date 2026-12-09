@@ -68,6 +68,23 @@ final class WebmuxEventTests: XCTestCase {
             .openURL(url: "https://ex.invalid/a", id: "u7"))
     }
 
+    func testNotification() {
+        let ev: WebmuxEvent? = "tab title".withCString { title in
+            "sess-9".withCString { session in
+                withEvent(tag: GHOSTTY_WEBMUX_EVENT_NOTIFICATION, text: "build done", aux: "n-1", { e in
+                    e.title = title; e.title_len = 9
+                    e.session = session; e.session_len = 6
+                    e.ms = 1200
+                }) { WebmuxEvent(c: $0) }
+            }
+        }
+        XCTAssertEqual(ev, .notification(session: "sess-9", id: "n-1", title: "tab title", body: "build done", ageMs: 1200))
+        // OSC 9 has no title; a negative age reads as 0.
+        XCTAssertEqual(
+            withEvent(tag: GHOSTTY_WEBMUX_EVENT_NOTIFICATION, text: "b", aux: "n-2", { $0.ms = -4 }) { WebmuxEvent(c: $0) },
+            .notification(session: "", id: "n-2", title: "", body: "b", ageMs: 0))
+    }
+
     func testSocketEvent() {
         let ev = withEvent(tag: GHOSTTY_WEBMUX_EVENT_SOCKET, text: "going away", { e in
             e.socket_kind = GHOSTTY_WEBMUX_SOCKET_DROPPED

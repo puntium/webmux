@@ -125,6 +125,9 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
     }
 
     /// Cached entry names of `dir` (nil: not listed or failed).
+    /// The listing column showing `dir` (tests).
+    func column(showing dir: String) -> FilesColumnView? { columns[dir] }
+
     public func listedNames(in dir: String) -> [String]? {
         if case .listing(let l)? = cache[dir]?.content { return l.entries.map(\.name) }
         return nil
@@ -863,6 +866,10 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
         uploadTo(col.dir, LocalUploads.collect(urls))
     }
 
+    func columnRequestsUpload(_ col: FilesColumnView) {
+        uploadViaOpenPanel(toDir: col.dir)
+    }
+
     // MARK: - preview delegate
 
     func previewRequestsDownload(_ pv: FilesPreviewView) {
@@ -985,18 +992,37 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
         uploadTo(dir ?? rightmostDir ?? state.dir, LocalUploads.collect(urls))
     }
 
-    /// Choose files or folders with an open panel and upload them into the
-    /// rightmost directory shown.
-    public func uploadViaOpenPanel() {
+    /// Where the last upload of this run was picked from (the open panel
+    /// starts there; else in the home folder).
+    private static var lastUploadSource: URL?
+
+    /// Replaces the open panel (tests): called with the target directory and
+    /// what to call with the chosen files and folders (none: dismissed).
+    var chooseUploads: ((_ dir: String, _ done: @escaping ([URL]) -> Void) -> Void)?
+
+    /// Choose files or folders with an open panel and upload them into `dir`
+    /// (nil: the rightmost directory shown), exactly as a drop on that
+    /// column does (F-54, F-57). The macOS panel picks files and folders in
+    /// one dialog, several of each; a dismissed panel does nothing. This is
+    /// what a column's upload button does (GTK deviation 74).
+    public func uploadViaOpenPanel(toDir dir: String? = nil) {
+        let target = dir ?? rightmostDir ?? state.dir
+        let done: ([URL]) -> Void = { [weak self] urls in
+            guard let self, !urls.isEmpty else { return }
+            Self.lastUploadSource = urls[0].deletingLastPathComponent()
+            self.uploadTo(target, LocalUploads.collect(urls))
+        }
+        if let chooseUploads { return chooseUploads(target, done) }
+        let folder = FilesPaths.base(target)
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Upload"
-        let target = rightmostDir ?? state.dir
-        let handler: (NSApplication.ModalResponse) -> Void = { [weak self] r in
-            guard r == .OK, let self else { return }
-            self.uploadTo(target, LocalUploads.collect(panel.urls))
+        panel.message = "Upload files or folders to \(folder.isEmpty ? target : folder)"
+        panel.directoryURL = Self.lastUploadSource ?? FileManager.default.homeDirectoryForCurrentUser
+        let handler: (NSApplication.ModalResponse) -> Void = { r in
+            done(r == .OK ? panel.urls : [])
         }
         if let w = window { panel.beginSheetModal(for: w, completionHandler: handler) } else { handler(panel.runModal()) }
     }

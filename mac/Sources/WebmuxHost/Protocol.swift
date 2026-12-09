@@ -3,7 +3,7 @@
 // wire reference: host/internal/ptyhost/session.go (snapshot/output/title/
 // exit), ptyhost.go (error), server/ws.go (input/resize/paste-image/
 // clipboard-sync handling), server/paste.go (paste-result, open-url),
-// docs/how-it-works.md › Protocol.
+// session.go again (notification), docs/how-it-works.md › Protocol.
 //
 // Server → client:
 //   {"type":"snapshot","data":S,"cols":N,"rows":N,"title":S,"pid":N}
@@ -14,6 +14,7 @@
 //   {"type":"error","message":S}          (no such session)
 //   {"type":"paste-result","mode":"claude"|"path","path"?:S}
 //   {"type":"open-url","url":S,"id":S}
+//   {"type":"notification","session":S,"id":S,"title":S,"body":S,"age":N}
 // Client → server:
 //   {"type":"input","data":S}
 //   {"type":"resize","cols":N,"rows":N}   (integers; host clamps 2..500 × 2..300)
@@ -41,6 +42,27 @@ public struct Snapshot: Sendable, Equatable, Codable {
     }
 }
 
+/// A desktop notification a program in `session` asked for (OSC 9 or OSC 777;
+/// `title` is empty for OSC 9). The host sends it on every open socket when it
+/// fires, and its latest one again after the snapshot of each attach of that
+/// session: `id` tells the copies apart from a new one, `ageMs` is how long ago
+/// it fired by the host's clock.
+public struct HostNotification: Sendable, Equatable {
+    public var session: String
+    public var id: String
+    public var title: String
+    public var body: String
+    public var ageMs: UInt64
+
+    public init(session: String, id: String, title: String, body: String, ageMs: UInt64) {
+        self.session = session
+        self.id = id
+        self.title = title
+        self.body = body
+        self.ageMs = ageMs
+    }
+}
+
 public enum ServerFrame: Sendable, Equatable {
     case snapshot(Snapshot)
     case output(String)
@@ -50,6 +72,7 @@ public enum ServerFrame: Sendable, Equatable {
     case error(message: String)
     case pasteResult(mode: String, path: String?)
     case openURL(url: String, id: String)
+    case notification(HostNotification)
     /// A frame type this client does not know (ignored by the backend).
     case unknown(type: String)
 
@@ -72,7 +95,7 @@ public enum ServerFrame: Sendable, Equatable {
 
 extension ServerFrame: Decodable {
     private enum Keys: String, CodingKey {
-        case type, data, cols, rows, title, pid, session, exitCode, message, error, mode, path, url, id
+        case type, data, cols, rows, title, pid, session, exitCode, message, error, mode, path, url, id, body, age
     }
 
     public init(from decoder: Decoder) throws {
@@ -107,6 +130,14 @@ extension ServerFrame: Decodable {
             self = .pasteResult(mode: c.string(.mode) ?? "", path: c.string(.path))
         case "open-url":
             self = .openURL(url: c.string(.url) ?? "", id: c.string(.id) ?? "")
+        case "notification":
+            self = .notification(HostNotification(
+                session: c.string(.session) ?? "",
+                id: c.string(.id) ?? "",
+                title: c.string(.title) ?? "",
+                body: c.string(.body) ?? "",
+                ageMs: UInt64(max(0, c.integer(.age) ?? 0))
+            ))
         default:
             self = .unknown(type: type)
         }
@@ -148,6 +179,13 @@ extension ServerFrame: Encodable {
             try c.encode("open-url", forKey: .type)
             try c.encode(url, forKey: .url)
             try c.encode(id, forKey: .id)
+        case .notification(let n):
+            try c.encode("notification", forKey: .type)
+            try c.encode(n.session, forKey: .session)
+            try c.encode(n.id, forKey: .id)
+            try c.encode(n.title, forKey: .title)
+            try c.encode(n.body, forKey: .body)
+            try c.encode(n.ageMs, forKey: .age)
         case .unknown(let type):
             try c.encode(type, forKey: .type)
         }

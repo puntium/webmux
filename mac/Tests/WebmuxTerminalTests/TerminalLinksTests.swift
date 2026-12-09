@@ -48,8 +48,29 @@ final class TerminalLinksTests: XCTestCase {
     }
 
     @MainActor
-    func testOpenURLDedupePerHost() {
-        let d = OpenURLDedupe(limit: 3)
+    func testClickedLinkAnswersTheSameLinkOnceWithinTheWindow() {
+        var t: TimeInterval = 100
+        let c = ClickedLink(now: { t })
+        XCTAssertFalse(c.take("https://a.example/x"), "nothing clicked yet")
+        c.note("https://a.example/x")
+        XCTAssertFalse(c.take("https://a.example/y"), "another link is a question to ask")
+        t += 2
+        XCTAssertTrue(c.take("https://a.example/x/"), "the program may add a trailing slash")
+        XCTAssertFalse(c.take("https://a.example/x"), "once")
+        c.note("https://a.example/x")
+        t += ClickedLink.window + 0.1
+        XCTAssertFalse(c.take("https://a.example/x"), "too late to be the click's echo")
+    }
+
+    func testNotificationFreshness() {
+        XCTAssertTrue(TerminalPaneView.notificationIsFresh(ageMs: 0))
+        XCTAssertTrue(TerminalPaneView.notificationIsFresh(ageMs: 30_000))
+        XCTAssertFalse(TerminalPaneView.notificationIsFresh(ageMs: 30_001))
+    }
+
+    @MainActor
+    func testHostFrameDedupePerHost() {
+        let d = HostFrameDedupe(limit: 3)
         XCTAssertTrue(d.shouldShow(id: "u1", host: "/a.sock"))
         XCTAssertFalse(d.shouldShow(id: "u1", host: "/a.sock"), "broadcast on every socket of the host: once")
         XCTAssertTrue(d.shouldShow(id: "u1", host: "/b.sock"), "another host")

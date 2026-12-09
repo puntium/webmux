@@ -69,6 +69,8 @@ public struct WorkspacePaneInfo: Equatable {
     public let focused: Bool
     public let placeholder: Bool
     public let hasFlight: Bool
+    /// False: scrolled out of view, a terminal's renderer is paused.
+    public let inView: Bool
 }
 
 @MainActor
@@ -128,6 +130,8 @@ public final class WorkspaceView: NSView {
         var flight: Flight?
         /// A new pane on its way in: it does not render until it has arrived.
         var arriving = false
+        /// What the pane was last told (`setInView`).
+        var inView = true
 
         init(id: String, kind: PaneKind, frame: PaneFrame) {
             self.id = id
@@ -314,6 +318,25 @@ public final class WorkspaceView: NSView {
     /// A pane renders while its host is in front and it is not on its way in.
     private func applyShown(_ it: Item) {
         it.pane?.setShown(isFront && !it.arriving)
+    }
+
+    /// Tell every pane whether it is on screen (`WorkspacePane.setInView`): a
+    /// pane scrolled out of the viewport stops drawing, so its output costs
+    /// the GPU and the main thread nothing while nobody can see it. While a
+    /// layout animation runs nothing is newly paused (a pane may be drawn away
+    /// from its final box); the settle that ends the move sorts it out.
+    private func updateInView() {
+        let vw = Double(bounds.width)
+        guard vw > 0 else { return }
+        let target = chase?.target ?? scroll
+        for it in items {
+            let inView = InView.contains(x: it.box.x, width: it.box.w, scroll: scroll, target: target, viewport: vw)
+            if !inView && anim != nil { continue }
+            if it.inView != inView {
+                it.inView = inView
+                it.pane?.setInView(inView)
+            }
+        }
     }
 
     /// Every pane of the layout has an item (a failed factory gets a placeholder).
@@ -733,6 +756,8 @@ public final class WorkspaceView: NSView {
         let sx = (scroll * scale).rounded() / scale
         let f = NSRect(x: -sx, y: 0, width: extent, height: bounds.height)
         if strip.frame != f { strip.frame = f }
+        // Every change of the scroll or the boxes passes here.
+        updateInView()
         onViewportChange?()
     }
 
@@ -756,10 +781,13 @@ public final class WorkspaceView: NSView {
         }
         if chase != nil {
             chase?.target = target
+            updateInView()
             return
         }
         if target == scroll { return }
         chase = Chase(target: target, pos: scroll, last: nil)
+        // What the chase is heading for starts drawing before it shows.
+        updateInView()
         startDisplayLink()
     }
 
@@ -952,7 +980,8 @@ public final class WorkspaceView: NSView {
                     visual: currentBox(of: it.frame, final: it.box),
                     focused: model.focused == it.id,
                     placeholder: it.pane is PlaceholderPane,
-                    hasFlight: it.flight != nil))
+                    hasFlight: it.flight != nil,
+                    inView: it.inView))
             }
         }
         return out

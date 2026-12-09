@@ -205,8 +205,12 @@ final class HostHub {
     }
 
     /// The workspace reports its session sockets down/up (degraded, S-12).
+    /// The workspace has already set `view.isOffline` when this runs
+    /// (`HostWorkspace`), so there is no "unchanged" to skip on: the title
+    /// and the pill are refreshed every time, or they keep the old state
+    /// until the engine's next status event.
     func setOffline(_ name: String, _ offline: Bool) {
-        guard let e = entry(named: name), e.view.isOffline != offline else { return }
+        guard let e = entry(named: name) else { return }
         e.view.isOffline = offline
         refresh()
     }

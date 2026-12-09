@@ -49,6 +49,9 @@ public final class TerminalPane: NSObject, WorkspacePane, TerminalPaneDelegate {
     public var onChooseLink: ((_ url: String, _ kind: LinkKind) -> Void)?
     /// A status line from the surface for the HUD (`TerminalPaneDelegate`).
     public var onStatus: ((String) -> Void)?
+    /// A program in `session` on this pane's host (any session, not only this
+    /// pane's) asked for a desktop notification; `title` is empty for OSC 9.
+    public var onNotification: ((_ session: String, _ title: String, _ body: String) -> Void)?
 
     public init(app: ghostty_app_t, socketPath: String, sessionId: String) {
         id = sessionId
@@ -73,6 +76,13 @@ public final class TerminalPane: NSObject, WorkspacePane, TerminalPaneDelegate {
         container.shown = shown
         if let s = surface.surface { ghostty_surface_set_occlusion(s, shown) }
     }
+
+    public func setInView(_ inView: Bool) {
+        surface.setInView(inView)
+    }
+
+    /// False while the pane is scrolled out of view (the renderer is paused).
+    public var isInView: Bool { surface.isInView }
 
     public func holdResize(_ hold: Bool) {
         container.holdResize = hold
@@ -148,6 +158,10 @@ public final class TerminalPane: NSObject, WorkspacePane, TerminalPaneDelegate {
 
     public func terminalPane(_ pane: TerminalPaneView, status message: String) {
         onStatus?(message)
+    }
+
+    public func terminalPane(_ pane: TerminalPaneView, notificationFrom session: String, title: String, body: String) {
+        onNotification?(session, title, body)
     }
 }
 

@@ -25,6 +25,11 @@ public enum WebmuxEvent: Equatable {
     case pasteResult(mode: String, path: String?)
     /// The host asked to open a URL; dedupe by `id`.
     case openURL(url: String, id: String)
+    /// A program in some session of this host asked for a desktop notification
+    /// (OSC 9 / OSC 777; `title` is empty for OSC 9). The host delivers one `id`
+    /// on every socket, and again on a later attach of that session, then with
+    /// `ageMs` saying how long ago it fired; dedupe by `id`.
+    case notification(session: String, id: String, title: String, body: String, ageMs: Int64)
     /// Socket lifecycle, for the connection log.
     case socket(Socket)
 
@@ -75,6 +80,10 @@ public enum WebmuxEvent: Equatable {
             self = .pasteResult(mode: text ?? "", path: aux)
         case GHOSTTY_WEBMUX_EVENT_OPEN_URL:
             self = .openURL(url: text ?? "", id: aux ?? "")
+        case GHOSTTY_WEBMUX_EVENT_NOTIFICATION:
+            self = .notification(
+                session: str(e.session, Int(e.session_len)) ?? "", id: aux ?? "",
+                title: str(e.title, Int(e.title_len)) ?? "", body: text ?? "", ageMs: max(0, e.ms))
         case GHOSTTY_WEBMUX_EVENT_SOCKET:
             guard let kind = Socket.Kind(c: e.socket_kind) else { return nil }
             self = .socket(Socket(

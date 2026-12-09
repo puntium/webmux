@@ -19,6 +19,10 @@ enum AppEnvironment {
     /// The control socket for scripted testing (docs/macos-client.md rule 5).
     static var controlPath: String? { value("WEBMUX_MAC_CONTROL") }
 
+    /// `WEBMUX_MAC_NOTIFY=record`: desktop notifications are recorded for the
+    /// control socket's `notify-dump` and not handed to Notification Center.
+    static var recordNotifications: Bool { value("WEBMUX_MAC_NOTIFY") == "record" }
+
     /// Another Application Support root (tests and smokes never touch the
     /// real `~/Library/Application Support/me.puntium.webmux.mac`).
     static var appSupportRoot: String? { value("WEBMUX_MAC_APP_SUPPORT") }

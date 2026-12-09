@@ -138,6 +138,29 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
         return (Int(s.columns), Int(s.rows))
     }
 
+    // MARK: Rendering
+
+    /// False while the container has the pane scrolled out of view: the renderer
+    /// stops drawing but keeps its buffers (unlike occlusion, which releases
+    /// them), so the pane is current again one frame after it comes back. The
+    /// output is still parsed. GTK reference: pane.zig `setInView`.
+    public private(set) var isInView = true
+
+    public func setInView(_ inView: Bool) {
+        guard inView != isInView else { return }
+        isInView = inView
+        if let surface { ghostty_surface_webmux_render_paused(surface, !inView) }
+    }
+
+    /// A pane that is out of view takes a new size at once all the same (one
+    /// frame, then paused again), so its buffers are allocated when the
+    /// container resizes it and not when it scrolls back in.
+    private func redrawWhilePaused() {
+        guard !isInView, let surface else { return }
+        ghostty_surface_webmux_render_paused(surface, false)
+        ghostty_surface_webmux_render_paused(surface, true)
+    }
+
     // MARK: Side-channel frames
 
     /// Queue a `paste-image` frame (the host saves the image and answers with a
@@ -168,8 +191,10 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
 
     /// Upstream's SwiftUI wrapper reported size changes; in AppKit the frame does.
     public override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
         sizeDidChange(newSize)
+        if changed { redrawWhilePaused() }
     }
 
     public override func viewDidMoveToWindow() {
@@ -226,6 +251,9 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
             delegate?.surface(self, pasteResult: mode, path: path)
         case let .openURL(url, id):
             delegate?.surface(self, openURL: url, id: id)
+        case .notification:
+            // Shown once per id by the pane (`TerminalPaneView`), not per socket.
+            break
         case let .socket(socket):
             delegate?.surface(self, socketEvent: socket)
         }
@@ -272,7 +300,7 @@ public struct SessionLifecycle: Equatable, Sendable {
             isLinkUp = false
             isDegraded = false
             sessionError = message
-        case .sessionTitle, .pasteResult, .openURL, .socket:
+        case .sessionTitle, .pasteResult, .openURL, .notification, .socket:
             break
         }
     }

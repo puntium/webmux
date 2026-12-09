@@ -20,8 +20,9 @@ public enum LinkKind: Equatable, Sendable {
     case mailto
     /// Anything else (file:, ssh:, …): the chooser offers Copy only.
     case other
-    /// The host's `open-url` relay (a program ran xdg-open): always the chooser,
-    /// Cancel / Copy / Open in browser (C-11, M-04).
+    /// The host's `open-url` relay (a program ran xdg-open): the chooser,
+    /// Cancel / Copy / Open in browser (C-11, M-04), unless the frame answers a
+    /// click the client already acted on (`ClickedLink`).
     case relay
 
     public init(url: String) {
@@ -87,12 +88,57 @@ public enum TerminalLinks {
     }
 }
 
-/// C-11: an `open-url` frame is broadcast on every socket of the host when the
-/// session that asked is unknown, so each `id` is shown at most once per host.
-/// Keyed by the host's socket path; bounded so a long-lived app never grows.
+/// The link a click last opened or copied, and when. A program with mouse
+/// reporting on sees that click too, and one that opens links itself (Claude
+/// Code) runs xdg-open on the host, which comes back as an `open-url` frame for
+/// the same URL: that frame is the click again, not a question to ask. GTK
+/// reference: panels/url.zig `noteClicked` / `takeClicked`.
 @MainActor
-public final class OpenURLDedupe {
-    public static let shared = OpenURLDedupe()
+public final class ClickedLink {
+    public static let shared = ClickedLink()
+
+    /// How long after a click a request for the same URL counts as that click
+    /// (the program's xdg-open, the host's spool watcher, the socket).
+    public static let window: TimeInterval = 3
+
+    private var last: (url: String, at: TimeInterval)?
+    private let now: () -> TimeInterval
+
+    public init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
+    }
+
+    /// A click on `url` was acted on (opened or copied).
+    public func note(_ url: String) {
+        last = (url, now())
+    }
+
+    /// True, once, if `url` is the link clicked a moment ago.
+    public func take(_ url: String) -> Bool {
+        guard let c = last, now() - c.at <= Self.window, Self.sameLink(c.url, url) else { return false }
+        last = nil
+        return true
+    }
+
+    /// The program may normalise the URL it opens (a trailing slash).
+    static func sameLink(_ a: String, _ b: String) -> Bool {
+        func trim(_ s: String) -> Substring {
+            var t = Substring(s)
+            while t.hasSuffix("/") { t = t.dropLast() }
+            return t
+        }
+        return trim(a) == trim(b)
+    }
+}
+
+/// C-11: an `open-url` frame is broadcast on every socket of the host when the
+/// session that asked is unknown, and a `notification` frame on every socket
+/// when it fires and again whenever its session is attached anew, so each `id`
+/// is acted on at most once per host. Keyed by the host's socket path; bounded
+/// so a long-lived app never grows.
+@MainActor
+public final class HostFrameDedupe {
+    public static let shared = HostFrameDedupe()
 
     private var seen: [String: [String]] = [:]
     private let limit: Int

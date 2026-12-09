@@ -120,6 +120,8 @@ deep scratch directory). An empty host gets a first terminal (S-06). Without
 the variable the window shows the landing view and the Connections window
 opens. The bundle takes the same variables: `open --env
 WEBMUX_MAC_DEV_SOCKET=… --env WEBMUX_MAC_CONTROL=… dist/webmux.app`.
+`WEBMUX_MAC_NOTIFY=record` keeps desktop notifications out of Notification
+Center (they are still listed by `notify-dump`).
 `WEBMUX_MAC_SSH=<program>` replaces `ssh` (the tests' fake ssh in
 `Tests/WebmuxConnectionTests/Fixtures/fake-ssh` with its `FAKE_*` variables
 makes a connect flow run without a network).
@@ -194,6 +196,8 @@ printf '%s\n' '{"cmd":"text","text":"echo wm-$((6*7))\n"}' '{"cmd":"wait","conta
 | `resize` | `w`, `h` (content size, points) | `{ok, cols, rows, frame}` (the focused terminal's grid) |
 | `wait` | `ms` (default 100), or `contains` + `timeout_ms` (default 5000) | `{ok}` / `{ok, found}`; `contains` polls the focused terminal's visible text every 50 ms |
 | `screenshot` | `path`, `kind?` (as `window`; default `main`) | `{ok, path, width, height, note}`; `CGWindowListCreateImage` of that window — **blank without Screen Recording permission** (the Metal content is checked through `dump`, not pixels) |
+| `notify-dump` | `clear?` | `{ok, shown: [{conn, pane, title, body, sent}]}`: the last 32 desktop notifications, oldest first (`sent` false: recorded only — no bundle, `WEBMUX_MAC_NOTIFY=record`, or the user was looking at that pane) |
+| `notify-click` | `index?` (default: the latest) | `{ok}`; what a click on that notification does: the window to the front, its host shown, its pane focused |
 | `quit` | — | `{ok}`, then the app terminates (engine shutdown bounded at 3 s) |
 | `help` | — | the command list |
 

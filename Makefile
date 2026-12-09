@@ -30,10 +30,11 @@ payload: host    ## build the per-platform server payloads the client pushes ove
 	node deploy/build-payload.js $(if $(PAYLOAD_ONLY),--only $(PAYLOAD_ONLY),)
 
 # Pack only (no nix, no host build): the Linux binaries must already be in
-# host/dist (from `make host`, or a checkout that has them). The Mac client
+# host/dist (from `make host`, or from `host/build.sh`, which cross-compiles
+# them on a Mac with Homebrew's zig and go). The Mac client
 # target uses this so a Mac without nix can bundle the payload it ships.
 payload-pack:    ## pack electron/payload from the host/dist binaries already built (no nix)
-	@ls host/dist/webmux-host-linux-* >/dev/null 2>&1 || { echo "payload-pack: no host/dist/webmux-host-linux-* (run 'make host' where nix is available)"; exit 1; }
+	@ls host/dist/webmux-host-linux-* >/dev/null 2>&1 || { echo "payload-pack: no host/dist/webmux-host-linux-* (run host/build.sh: it needs zig and go, or nix)"; exit 1; }
 	node deploy/build-payload.js $(if $(PAYLOAD_ONLY),--only $(PAYLOAD_ONLY),)
 
 # ---- Electron client (electron/): shared targets + macOS build --------------

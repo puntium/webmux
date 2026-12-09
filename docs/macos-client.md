@@ -1,6 +1,6 @@
 # Native macOS client: `webmux.app` (Swift/AppKit shell on GhosttyKit)
 
-Status (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
+Status (2026-11-23): **the GTK client's work of 2026-11-10…20 is ported (desktop notifications, panes out of view stop rendering, the upload button per column, the link request after a click).** Before that (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
 contract the client is built against, in the spirit of
 [native-client.md](native-client.md) (the Linux client). It is deliberately
 specific; when the code and this document disagree, fix one of them in the
@@ -148,6 +148,13 @@ Three edits to pre-existing Ghostty files, all recorded in
 The callback runs on the backend's reader thread; the Swift side copies
 the event and hops to the main queue (the same rule as the GTK pane).
 
+The trampoline in `embedded.zig` switches over every variant of the
+backend's event, so **a new event added for the GTK client breaks the
+GhosttyKit build until it has an arm there** (and a tag in `ghostty.h`,
+and a case in `WebmuxEvent.swift`). The `notification` event did exactly
+that between 2026-11-20 and 2026-11-23. After a fork change that touches
+`termio/webmux/Client.zig` `Event`, run `make mac-ghosttykit`.
+
 **The tunnel's local end is a unix socket**, as on Linux: the Zig backend
 only speaks unix sockets, and `ssh -L <path>:<remote path>` with
 `StreamLocalBindUnlink=yes` gives us one without a port to pick. The
@@ -228,7 +235,9 @@ are consumed by the window before the surface sees them (T-15).
    (`WEBMUX_MAC_CONTROL=<path>`): `dump` (window → workspace → panes as
    JSON, with the terminal's text via `ghostty_surface_read_text`), `key`,
    `text`, `click`, `wait`, `screenshot` (best effort; Metal content is
-   checked through `dump`, not pixels). Dev mode (below) gives a host
+   checked through `dump`, not pixels), `notify-dump` / `notify-click`
+   (desktop notifications; `WEBMUX_MAC_NOTIFY=record` keeps them off the
+   desktop). Dev mode (below) gives a host
    without ssh. Opening windows on this Mac's desktop is fine (unlike the
    Linux rule); keep them to the dev app.
 6. **Parallel work:** areas live in separate SwiftPM targets so a broken file in one does not stop another's build; each worker uses its own `--scratch-path .build-<area>`; nobody edits `Package.swift` without the lead.
@@ -364,6 +373,22 @@ Panels and app (`Sources/WebmuxPanels`, `Sources/webmux/App`):
 30. Quit bounds `engine.shutdown()` to 3 s so a supervisor stuck behind a
     pending Keychain prompt cannot hang the exit (see Open items).
 
+31. Desktop notifications (OSC 9 / OSC 777, the host's `notification`
+    frame; docs/how-it-works.md) go to Notification Center
+    (`UNUserNotificationCenter`), with the default sound; permission is
+    asked when the first one is to be shown. Unlike the GTK client, one
+    from the pane the user is looking at (the app active, its window key,
+    its host in front, the pane focused) is not shown, as Mac terminals
+    do. A bare binary (`swift run`, no bundle) cannot post any;
+    `notify-dump` lists them either way.
+32. The upload button of a file-browser column (GTK deviation 74) opens
+    one `NSOpenPanel` that takes files and folders together, as a sheet
+    with `Upload files or folders to <folder>` as its message, instead of
+    GTK's two-entry menu (its chooser takes one kind per dialog).
+33. A pane scrolled out of view pauses its renderer as in the GTK client
+    (same 240 pt margin, `InView`), through
+    `ghostty_surface_webmux_render_paused`; `dump` → `inView` per pane.
+
 (Add to this list; do not silently differ.)
 
 ## Open items
@@ -415,4 +440,5 @@ Integration and release:
 | Integration (one app) | ✅ 2026-11-07: workspace per connection, terminal/files panes, menus + chords, theme/fade/clipboard sync, dev mode on the workspace, `dump` of the workspace, payload in the bundle; `swift test` 343 green (webmuxTests 1); dev smoke and fake-ssh connect flow over the control socket (mac/README.md › Smoke) | `mac/Sources/webmux/App/{AppDelegate,HostWorkspace,FilesPane,MainWindowController}.swift` |
 | First connect to a real Linux host | ✅ 2026-11-07 (user, ad-hoc build) | — |
 | Phase 4: fork pass (config from a string, link rule, OSC 8 at a cell, Alt+click, kitty query) | ✅ 2026-11-07 (fork `src/apprt/embedded/webmux.zig`, `src/config/webmux.zig`; 3 new live tests) | `gtk/ghostty/WEBMUX.md` › macOS: GhosttyKit, `mac/Sources/WebmuxTerminal/Terminal/TerminalPaneView.swift` |
+| Port of the GTK work of 2026-11-10…20 | ✅ 2026-11-23: `notification` event through the seam (fork: `embedded.zig` trampoline, `ghostty.h`), Notification Center + click → pane (`DesktopNotifications`, `AppDelegate.revealPane`), `ClickedLink` (an `open-url` that repeats a click is dropped), render pause out of view (fork: `ghostty_surface_webmux_render_paused`), upload bar per column; `swift test` 359 green; dev smoke over the control socket (one notification for four panes, `notify-click` focuses its pane, `inView` follows the scroll). Not yet seen: a real banner from the bundle | `mac/Sources/webmux/App/DesktopNotifications.swift`, `WebmuxTerminal/Terminal/{TerminalPaneView,TerminalLinks,WebmuxSurfaceView}.swift`, `WebmuxWorkspace/{WorkspaceView,Geometry}.swift`, `WebmuxFiles/FilesColumnView.swift` |
 | Phase 4: PARITY audit on a real host | dropped 2026-11-07 (user: good enough; tweaks come from daily use) | — |
