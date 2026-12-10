@@ -37,6 +37,10 @@ public struct ConnectionTiming: Sendable, Equatable {
     public var probeRetryMs: Int = 500
     /// consecutive misses while connected → the tunnel is dead (PROBE_MISSES)
     public var probeMisses: Int = 3
+    /// ...but only once nothing has arrived through the tunnel for this
+    /// long: a link that is slow yet still delivering session output is
+    /// kept (not in main.js; GTK deviation 78)
+    public var probeQuietMs: Int = 15000
     /// for a fresh tunnel to reach the server at all (PROBE_FIRST_ANSWER)
     public var probeFirstAnswerMs: Int = 20000
     /// auto-retry backoff: doubles from min to max (scheduleRetry)

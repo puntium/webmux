@@ -729,13 +729,23 @@ public final class WorkspaceView: NSView {
     }
 
     /// L-16 / deviation 20: a refit (settings, zoom, cell width, size) is
-    /// instant and re-reveals the focused column.
+    /// instant: it ends a running move or scroll chase, recomputes the boxes
+    /// and snaps the scroll to a column-aligned stop that keeps the focused
+    /// column whole and, where it can, the column that was leftmost (GTK
+    /// deviation 79), so a resize never leaves the strip between columns.
     private func refit() {
+        let anchor = geometry?.strip.scrollAnchor(scroll: chase?.target ?? scroll)
+        endChase()
         settle(.now)
         relayout()
         clampScrollNow()
         updateFocus()
-        reveal()
+        guard bounds.width > 0, bounds.height > 0, let g = geometry else { return }
+        let snapped = g.strip.snapScroll(focused: model.focusedColumn, anchor: anchor)
+        if snapped != scroll {
+            scroll = snapped
+            positionStrip()
+        }
     }
 
     public override func layout() {

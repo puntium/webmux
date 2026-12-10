@@ -1,6 +1,6 @@
 # Native macOS client: `webmux.app` (Swift/AppKit shell on GhosttyKit)
 
-Status (2026-11-23): **the GTK client's work of 2026-11-10…20 is ported (desktop notifications, panes out of view stop rendering, the upload button per column, the link request after a click).** Before that (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
+Status (2026-12-09): **the GTK client's work of 2026-12-01…02 is ported (the download button with progress and a history list, a tunnel kept on probe misses while data still arrives, the scroll snapped to column edges on a resize; the rest of that work does not apply to the Mac, see deviations 34–37).** Before that (2026-11-23): **the GTK client's work of 2026-11-10…20 is ported (desktop notifications, panes out of view stop rendering, the upload button per column, the link request after a click).** Before that (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
 contract the client is built against, in the spirit of
 [native-client.md](native-client.md) (the Linux client). It is deliberately
 specific; when the code and this document disagree, fix one of them in the
@@ -155,6 +155,13 @@ and a case in `WebmuxEvent.swift`). The `notification` event did exactly
 that between 2026-11-20 and 2026-11-23. After a fork change that touches
 `termio/webmux/Client.zig` `Event`, run `make mac-ghosttykit`.
 
+One export is not a surface call: `ghostty_webmux_activity_since_ms(path)`
+(`src/apprt/embedded/webmux.zig`) reports when bytes last arrived on the
+library's connections to a host socket (the terminals' session sockets,
+stamped in `src/webmux/net/activity.zig`). The Swift host client stamps
+its own reads (`HostActivity`); the app gives the engine the more recent
+of the two (deviation 35).
+
 **The tunnel's local end is a unix socket**, as on Linux: the Zig backend
 only speaks unix sockets, and `ssh -L <path>:<remote path>` with
 `StreamLocalBindUnlink=yes` gives us one without a port to pick. The
@@ -237,7 +244,8 @@ are consumed by the window before the surface sees them (T-15).
    `text`, `click`, `wait`, `screenshot` (best effort; Metal content is
    checked through `dump`, not pixels), `notify-dump` / `notify-click`
    (desktop notifications; `WEBMUX_MAC_NOTIFY=record` keeps them off the
-   desktop). Dev mode (below) gives a host
+   desktop), `downloads` / `downloads-act` (the download list;
+   `WEBMUX_MAC_DOWNLOAD_DIR` saves without the save panel). Dev mode (below) gives a host
    without ssh. Opening windows on this Mac's desktop is fine (unlike the
    Linux rule); keep them to the dev app.
 6. **Parallel work:** areas live in separate SwiftPM targets so a broken file in one does not stop another's build; each worker uses its own `--scratch-path .build-<area>`; nobody edits `Package.swift` without the lead.
@@ -388,6 +396,39 @@ Panels and app (`Sources/WebmuxPanels`, `Sources/webmux/App`):
 33. A pane scrolled out of view pauses its renderer as in the GTK client
     (same 240 pt margin, `InView`), through
     `ghostty_surface_webmux_render_paused`; `dump` → `inView` per pane.
+34. The download button (GTK deviation 77) is a toolbar item left of
+    Settings, there only while there is a download to list; its list is
+    an `NSPopover`. Same list as the GTK client: a meter under the icon
+    while anything streams, the accent colour when one has finished since
+    the list was last opened, rows newest first for every host (progress
+    and cancel; open on a click, "Show in Finder", "Remove from the
+    list"; a saved file since moved or deleted is struck through),
+    "Clear", the newest 50 finished rows kept in
+    `<Application Support>/downloads.json` (the GTK file's format). A
+    download given up in the save panel, or refused by the host before
+    it streams, is not listed. A cancel from the list logs `download
+    cancelled` and shows `download cancelled: <name>`. Sizes read `KB`,
+    times in the system's format.
+35. A tunnel is declared dead only when the probe has missed three times
+    in a row and nothing has arrived through it for 15 s (GTK deviation
+    78; `ConnectionTiming.probeQuietMs`, `EngineOptions.activity`). Data
+    arriving counts on either side of the app: the terminals' sockets
+    (the Zig backend, `ghostty_webmux_activity_since_ms`) and the Swift
+    host client's (`HostActivity`: file transfers, the file watch, API
+    calls). Same log lines as the GTK client.
+36. A refit (window resize, a width setting, zoom, the cell width) snaps
+    the strip's scroll to a column-aligned stop, keeping the focused
+    column whole and the leftmost column where it can (GTK deviation 79;
+    `StripGeometry.scrollAnchor` / `snapScroll`), and ends a scroll chase
+    in flight, instead of the re-reveal it did before.
+37. Not ported from the GTK work of 2026-12-01…02, because the Mac has no
+    counterpart: the `GTK theme colours` mode and the theme-proof title
+    bar (GTK deviation 75; the Mac follows the system appearance and no
+    user stylesheet reaches its views; an unknown theme id reads as
+    dark here too); the ✕ only on the pill in front (GTK 76; the Mac
+    pills have no ✕, a click always switches); "a host not in front
+    never takes keyboard focus" (a workspace that is not in front is out
+    of the window, so `makeFirstResponder` cannot reach it).
 
 (Add to this list; do not silently differ.)
 
@@ -441,4 +482,5 @@ Integration and release:
 | First connect to a real Linux host | ✅ 2026-11-07 (user, ad-hoc build) | — |
 | Phase 4: fork pass (config from a string, link rule, OSC 8 at a cell, Alt+click, kitty query) | ✅ 2026-11-07 (fork `src/apprt/embedded/webmux.zig`, `src/config/webmux.zig`; 3 new live tests) | `gtk/ghostty/WEBMUX.md` › macOS: GhosttyKit, `mac/Sources/WebmuxTerminal/Terminal/TerminalPaneView.swift` |
 | Port of the GTK work of 2026-11-10…20 | ✅ 2026-11-23: `notification` event through the seam (fork: `embedded.zig` trampoline, `ghostty.h`), Notification Center + click → pane (`DesktopNotifications`, `AppDelegate.revealPane`), `ClickedLink` (an `open-url` that repeats a click is dropped), render pause out of view (fork: `ghostty_surface_webmux_render_paused`), upload bar per column; `swift test` 359 green; dev smoke over the control socket (one notification for four panes, `notify-click` focuses its pane, `inView` follows the scroll). Not yet seen: a real banner from the bundle | `mac/Sources/webmux/App/DesktopNotifications.swift`, `WebmuxTerminal/Terminal/{TerminalPaneView,TerminalLinks,WebmuxSurfaceView}.swift`, `WebmuxWorkspace/{WorkspaceView,Geometry}.swift`, `WebmuxFiles/FilesColumnView.swift` |
+| Port of the GTK work of 2026-12-01…02 | ✅ 2026-12-09: download list + toolbar button + popover (`DownloadList`, `DownloadsButton`; the files pane reports through `FilesDownloadTracker`, counts bytes and can be cancelled), probe-quiet rule (fork: `ghostty_webmux_activity_since_ms`; `HostActivity`), scroll snap on refit; `swift test` 368 green, 1 skipped; dev smoke over the control socket (a 1.5 GB download: `fraction` rises, cancel leaves no file, a second one saves, the history is back after a restart, `clear` takes the button out of the toolbar; resizes land the scroll on a column's left edge). Not yet seen: the probe-quiet rule on a real slow link | `mac/Sources/WebmuxPanels/{Downloads,DownloadsUI}.swift`, `WebmuxFiles/{FilesPaneView,FilesDownloadTracker}.swift`, `WebmuxHost/HostActivity.swift`, `WebmuxConnection/ConnectionSupervisor.swift`, `WebmuxLayout/Width.swift`, `WebmuxWorkspace/WorkspaceView.swift` |
 | Phase 4: PARITY audit on a real host | dropped 2026-11-07 (user: good enough; tweaks come from daily use) | — |

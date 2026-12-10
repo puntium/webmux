@@ -345,3 +345,157 @@ private extension Result where Failure == FormError {
         return nil
     }
 }
+
+/// The download list behind the toolbar's download button (GTK deviation 77).
+@MainActor
+final class DownloadListTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("wm-dll-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private var history: URL { dir.appendingPathComponent("state/downloads.json") }
+
+    private func file(_ name: String, _ body: String = "x") -> String {
+        let u = dir.appendingPathComponent(name)
+        try? Data(body.utf8).write(to: u)
+        return u.path
+    }
+
+    func testSizesReadLikeFinders() {
+        XCTAssertEqual(DownloadList.sizeText(0), "0 B")
+        XCTAssertEqual(DownloadList.sizeText(999), "999 B")
+        XCTAssertEqual(DownloadList.sizeText(1000), "1.0 KB")
+        XCTAssertEqual(DownloadList.sizeText(12_300_000), "12.3 MB")
+        XCTAssertEqual(DownloadList.sizeText(1_250_000_000), "1.25 GB")
+    }
+
+    func testARunningDownloadShowsProgressAndEndsSaved() {
+        let list = DownloadList(historyURL: history)
+        var changes = 0
+        list.onChange = { changes += 1 }
+        XCTAssertFalse(list.anyActive)
+        XCTAssertNil(list.fraction)
+
+        let a = list.begin(conn: "box", name: "a.bin", dest: file("a.bin"), total: 1000, cancel: nil)
+        let b = list.begin(conn: "box", name: "b.bin", dest: file("b.bin"), total: 3000, cancel: nil)
+        XCTAssertEqual(list.items.map(\.name), ["b.bin", "a.bin"], "newest first")
+        XCTAssertTrue(list.anyActive)
+        a.counter.set(1000)
+        b.counter.set(1000)
+        XCTAssertEqual(list.fraction, 0.5, "all running downloads together")
+        XCTAssertEqual(list.subText(list.item(b.id)!), "1.0 KB of 3.0 KB · box")
+        XCTAssertFalse(list.open(a.id), "not while it runs")
+        XCTAssertFalse(list.remove(a.id), "a running row stays")
+
+        // one of unknown size: no number for the meter
+        let c = list.begin(conn: "", name: "c", dest: file("c"), total: nil, cancel: nil)
+        XCTAssertNil(list.fraction)
+        c.counter.set(42)
+        XCTAssertEqual(list.subText(list.item(c.id)!), "42 B")
+        list.end(c.id, .saved)
+        XCTAssertEqual(list.item(c.id)?.total, 42, "the size is what arrived")
+
+        XCTAssertTrue(list.unseen, "a download finished with the list closed")
+        list.markSeen()
+        XCTAssertFalse(list.unseen)
+        list.isListOpen = { true }
+        list.end(a.id, .saved)
+        XCTAssertFalse(list.unseen, "seen as it happened")
+        list.end(a.id, .failed, error: "late")
+        XCTAssertEqual(list.item(a.id)?.state, .saved, "ended once")
+        list.end(b.id, .failed, error: "connectionReset")
+        XCTAssertEqual(list.subText(list.item(b.id)!).hasPrefix("Failed: connectionReset · box · "), true)
+        XCTAssertFalse(list.anyActive)
+        XCTAssertGreaterThan(changes, 5)
+    }
+
+    func testOpenShowCancelRemoveAndClear() {
+        let list = DownloadList(historyURL: history)
+        var opened: [String] = [], revealed: [String] = []
+        list.opener = { opened.append($0.path) }
+        list.revealer = { revealed.append($0.path) }
+
+        var cancelled = 0
+        let run = list.begin(conn: "box", name: "run", dest: file("run"), total: 10, cancel: { cancelled += 1 })
+        XCTAssertTrue(list.cancel(run.id))
+        XCTAssertEqual(cancelled, 1)
+        list.end(run.id, .cancelled)
+        XCTAssertFalse(list.cancel(run.id), "over: nothing to cancel")
+        XCTAssertTrue(list.subText(list.item(run.id)!).hasPrefix("Cancelled · box"))
+        XCTAssertFalse(list.open(run.id))
+        XCTAssertFalse(list.unseen, "only a saved file is news")
+
+        let saved = list.begin(conn: "box", name: "s.txt", dest: file("s.txt"), total: 1, cancel: nil)
+        list.end(saved.id, .saved)
+        XCTAssertTrue(list.open(saved.id))
+        XCTAssertTrue(list.showInFolder(saved.id))
+        XCTAssertEqual(opened, [dir.appendingPathComponent("s.txt").path])
+        XCTAssertEqual(revealed, opened)
+
+        // the file is moved away: it does not open; its folder still shows
+        try? FileManager.default.removeItem(atPath: dir.appendingPathComponent("s.txt").path)
+        XCTAssertFalse(list.open(saved.id))
+        XCTAssertTrue(list.subText(list.item(saved.id)!).hasPrefix("File moved or deleted · box"))
+        XCTAssertTrue(list.showInFolder(saved.id))
+        XCTAssertEqual(opened.last, dir.path)
+
+        let live = list.begin(conn: "box", name: "live", dest: file("live"), total: nil, cancel: nil)
+        XCTAssertTrue(list.remove(run.id))
+        XCTAssertNil(list.item(run.id))
+        list.clear()
+        XCTAssertEqual(list.items.map(\.id), [live.id], "Clear forgets the finished rows only")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("live").path), "the files stay")
+    }
+
+    func testTheHistoryKeepsTheNewestFiftyFinishedAcrossRestarts() throws {
+        let list = DownloadList(historyURL: history)
+        for i in 0..<(DownloadList.maxItems + 5) {
+            let it = list.begin(conn: "box", name: "f\(i)", dest: file("f\(i)"), total: 3, cancel: nil)
+            list.end(it.id, i == 3 ? .failed : .saved, error: i == 3 ? "boom" : nil)
+        }
+        let running = list.begin(conn: "box", name: "running", dest: file("running"), total: 9, cancel: nil)
+        XCTAssertEqual(list.items.count, DownloadList.maxItems + 1, "running rows are never dropped")
+        XCTAssertEqual(list.items.first?.id, running.id)
+        list.end(running.id, .cancelled)
+
+        let again = DownloadList(historyURL: history)
+        XCTAssertEqual(again.items.count, DownloadList.maxItems)
+        XCTAssertEqual(again.items.map(\.name).prefix(3), ["running", "f54", "f53"])
+        XCTAssertEqual(again.items.first?.state, .cancelled)
+        XCTAssertEqual(again.items[1].total, 3)
+        XCTAssertEqual(again.items[1].received, 3)
+        XCTAssertFalse(again.unseen)
+        XCTAssertFalse(again.items.contains { $0.name == "f3" }, "the oldest are forgotten")
+
+        // the GTK client's file reads the same way; junk is skipped
+        try Data(#"{"version":1,"items":[{"conn":"box","name":"g","dest":"/tmp/g","bytes":7,"state":"saved","err":null,"when":1},{"name":"","dest":"/x"},{"name":"h","dest":"/h","state":"active"},{"name":"i","dest":"/i","state":"failed","err":"why","extra":1}]}"#.utf8).write(to: history)
+        let gtk = DownloadList(historyURL: history)
+        XCTAssertEqual(gtk.items.map(\.name), ["g", "i"])
+        XCTAssertEqual(gtk.items[1].error, "why")
+        try Data("not json".utf8).write(to: history)
+        XCTAssertTrue(DownloadList(historyURL: history).items.isEmpty)
+    }
+
+    func testTheButtonIsWantedOnlyWhileThereIsSomethingToList() {
+        let list = DownloadList(historyURL: nil)
+        let button = DownloadsButton(list: list)
+        var asked = 0
+        button.onShownChange = { asked += 1 }
+        XCTAssertFalse(button.wantsShown)
+        let it = list.begin(conn: "box", name: "a", dest: file("a"), total: 2, cancel: nil)
+        XCTAssertTrue(button.wantsShown)
+        XCTAssertTrue(button.isBusy)
+        list.end(it.id, .saved)
+        XCTAssertFalse(button.isBusy)
+        list.clear()
+        XCTAssertFalse(button.wantsShown)
+        XCTAssertEqual(asked, 3)
+    }
+}

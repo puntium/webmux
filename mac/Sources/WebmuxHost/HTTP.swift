@@ -17,6 +17,7 @@
 // Streamed bodies (`download`, `open`) use `idleTimeout`, a limit on each
 // wait for more body bytes (nil: wait indefinitely).
 import Foundation
+import os
 
 public enum HTTPMethod: String, Sendable {
     case GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS
@@ -275,8 +276,9 @@ public final class HTTPBodyStream: @unchecked Sendable {
     }
 
     /// Write the rest of the body to `url` (created or truncated). Returns
-    /// the byte count.
-    public func write(to url: URL) async throws -> Int64 {
+    /// the byte count. `counter` is kept at the bytes written so far, for
+    /// whoever shows the progress.
+    public func write(to url: URL, counter: ByteCounter? = nil) async throws -> Int64 {
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
             throw HostError.writeFailed(url.path)
         }
@@ -289,6 +291,7 @@ public final class HTTPBodyStream: @unchecked Sendable {
             if d.isEmpty { break }
             do { try fh.write(contentsOf: d) } catch { throw HostError.writeFailed(url.path) }
             total += Int64(d.count)
+            counter?.set(total)
         }
         return total
     }
@@ -298,6 +301,14 @@ public final class HTTPBodyStream: @unchecked Sendable {
 
     /// Close the connection. Call once, when done reading.
     public func close() { conn.close() }
+}
+
+/// A byte count one thread stores and another reads (a transfer's progress).
+public final class ByteCounter: Sendable {
+    private let stored: OSAllocatedUnfairLock<Int64>
+    public init(_ value: Int64 = 0) { stored = OSAllocatedUnfairLock(initialState: value) }
+    public var value: Int64 { stored.withLock { $0 } }
+    public func set(_ v: Int64) { stored.withLock { $0 = v } }
 }
 
 /// Talks to one host over its unix socket.

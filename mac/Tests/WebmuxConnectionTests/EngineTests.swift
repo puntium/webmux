@@ -196,6 +196,36 @@ final class EngineTests: XCTestCase {
         f.expectLog("[box] state retry → connecting")
     }
 
+    func testProbeMissesDoNotKillATunnelThatIsStillDeliveringData() throws {
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitState("box", .connected, 8000)
+
+        // probes stop being answered, but session data arrived 10 ms ago
+        f.quietMs = 10
+        try f.writeFile("remote/server-dead", "")
+        f.waitLog("[box] probe missed (3/3)", 3000)
+        f.waitLog("[box] probe: no answer, but data is still arriving — keeping the tunnel misses=3 lastDataMs=10", 3000)
+        f.waitLog("[box] probe missed (6/3)", 4000)
+        XCTAssertFalse(f.logHas("server unreachable through the tunnel"))
+        XCTAssertEqual(f.logCount("keeping the tunnel"), 1, "said once per hold")
+        XCTAssertEqual(e.status("box")?.state, .connected)
+
+        // answers resume: the count starts over
+        f.removeFile("remote/server-dead")
+        f.waitLog("[box] probe: server answering again", 3000)
+
+        // unanswered again, and now the data has stopped too → dead
+        f.quietMs = 600
+        try f.writeFile("remote/server-dead", "")
+        f.waitLog("[box] probe: server unreachable through the tunnel — reconnecting misses=3", 4000)
+        f.waitState("box", .retry, 3000)
+        f.removeFile("remote/server-dead")
+        f.waitState("box", .connected, 8000)
+    }
+
     func testProbeMissesKillTheTunnelAndAFreshTunnelThatNeverAnswersIsKilledToo() throws {
         _ = try f.buildPayload("v1")
         let e = try f.start()

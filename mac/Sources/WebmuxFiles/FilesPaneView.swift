@@ -44,6 +44,9 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
     public var onFocusEntered: (() -> Void)?
     /// Replaces the save panel: `(suggested name, initial directory) → destination or nil`.
     public var saveDestinationProvider: ((String, URL) async -> URL?)?
+    /// The app's download list (GTK deviation 77): told of every download
+    /// from the moment it streams, with its byte counter and how to cancel it.
+    public var downloadTracker: FilesDownloadTracker?
 
     public private(set) var title = ""
     public private(set) var state: FilesPaneState
@@ -1116,21 +1119,42 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
                 self.onLog?("download cancelled", ["file": name])
                 return
             }
+            // Cancelled from the download list: the flag, then the blocked
+            // read fails.
+            let stop = DownloadStop()
+            var ticket: FilesDownloadTracker.Ticket?
+            let tracker = self.downloadTracker
+            @MainActor func finish(_ outcome: FilesDownloadOutcome, _ error: String? = nil) {
+                if let t = ticket { tracker?.end(t.id, outcome, error) }
+            }
             do {
-                let temp = try SaveFile(destination: dest)
                 let s = try await api.raw(path: path, download: true)
                 defer { s.close() }
-                let bytes = try await s.write(to: temp.temporaryURL)
+                // Listed from here on: it has a destination and a size.
+                ticket = tracker?.begin(name, dest, s.head.contentLength) {
+                    stop.requested = true
+                    s.interrupt()
+                }
+                let temp = try SaveFile(destination: dest)
+                let bytes = try await s.write(to: temp.temporaryURL, counter: ticket?.counter)
+                if stop.requested { throw HostError.cancelled }
                 try temp.commit()
+                finish(.saved)
                 self.onLog?("download saved", ["file": name, "path": dest.path, "bytes": String(bytes)])
                 self.status("saved \(name)")
                 let dir = dest.deletingLastPathComponent()
                 self.profileDownloadDir = dir
                 self.onDownloadDirChosen?(dir)
+            } catch where stop.requested {
+                finish(.cancelled)
+                self.status("download cancelled: \(name)")
+                self.onLog?("download cancelled", ["file": name])
             } catch let e as SaveFileError {
+                finish(.failed, e.description)
                 self.status("download failed: \(e.description)")
                 self.onLog?("download interrupted", ["file": name, "error": e.description])
             } catch {
+                finish(.failed, Self.errorText(error))
                 self.status("download failed: \(Self.errorText(error))")
                 self.onLog?("download interrupted", ["file": name, "error": Self.errorText(error)])
             }

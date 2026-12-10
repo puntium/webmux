@@ -106,11 +106,14 @@ final class FilesPane: WorkspacePane {
 @MainActor
 final class FilesPaneFactory: WorkspacePaneFactory {
     private weak var engine: ConnectionEngine?
+    /// The app's download list (the toolbar's download button).
+    private let downloads: DownloadList
     /// The window the HUD and the chooser attach to (the main window).
     var window: () -> NSWindow?
 
-    init(engine: ConnectionEngine?, window: @escaping () -> NSWindow?) {
+    init(engine: ConnectionEngine?, downloads: DownloadList, window: @escaping () -> NSWindow?) {
         self.engine = engine
+        self.downloads = downloads
         self.window = window
     }
 
@@ -131,6 +134,25 @@ final class FilesPaneFactory: WorkspacePaneFactory {
             if let err = engine.setDownloadDir(name, url.path) {
                 StatusHUD.show("download folder not saved: \(err)", in: window())
             }
+        }
+        // GTK deviation 77: every download is listed behind the toolbar's
+        // download button, under this connection's name.
+        let downloads = self.downloads
+        files.downloadTracker = FilesDownloadTracker(
+            begin: { file, dest, total, cancel in
+                let item = downloads.begin(conn: name, name: file, dest: dest.path, total: total, cancel: cancel)
+                return .init(id: item.id, counter: item.counter)
+            },
+            end: { id, outcome, error in
+                switch outcome {
+                case .saved: downloads.end(id, .saved)
+                case .failed: downloads.end(id, .failed, error: error)
+                case .cancelled: downloads.end(id, .cancelled)
+                }
+            })
+        if let dir = AppEnvironment.downloadDir {
+            files.askWhereToSave = false
+            files.profileDownloadDir = URL(fileURLWithPath: dir)
         }
         files.onOpenURL = { href, copy in
             if copy { LinkChooser.copy(href, in: window()) } else { LinkChooser.open(href, in: window()) }

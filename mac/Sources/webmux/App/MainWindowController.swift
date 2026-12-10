@@ -36,9 +36,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var hosts: [HostEntry] = []
     /// A pill clicked (user navigation).
     var onHostSelected: ((String) -> Void)?
+    /// The download button (GTK deviation 77): in the toolbar, left of
+    /// Settings, while there is a download to list.
+    let downloadsButton: DownloadsButton
 
-    init(ghostty: Ghostty.App) {
+    init(ghostty: Ghostty.App, downloads: DownloadList) {
         self.ghostty = ghostty
+        self.downloadsButton = DownloadsButton(list: downloads)
         self.baseTitle = AppEnvironment.isDevMode ? "webmux (dev)" : "webmux"
 
         let window = NSWindow(
@@ -78,6 +82,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         }
         setHosts([])
         showLanding()
+        downloadsButton.onShownChange = { [weak self] in self?.syncDownloadsItem() }
+        syncDownloadsItem()
     }
 
     @available(*, unavailable)
@@ -179,6 +185,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         }
     }
 
+    /// The download button is a toolbar item only while it has something to
+    /// list (or its list is still open).
+    private func syncDownloadsItem() {
+        guard let toolbar = window?.toolbar else { return }
+        let i = toolbar.items.firstIndex { $0.itemIdentifier == Self.downloadsItem }
+        let shown = downloadsButton.wantsShown
+        if shown, i == nil {
+            let at = toolbar.items.firstIndex { $0.itemIdentifier == Self.settingsItem } ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.downloadsItem, at: at)
+        } else if !shown, let i {
+            toolbar.removeItem(at: i)
+        }
+    }
+
+    /// Whether the download button is in the toolbar (control socket).
+    var isDownloadsItemShown: Bool {
+        window?.toolbar?.items.contains { $0.itemIdentifier == Self.downloadsItem } ?? false
+    }
+
     /// A host's pill and minimap as data (control socket): the pill's frame,
     /// the map's cells and viewport outline in its own points; nil for an
     /// unknown host.
@@ -210,15 +235,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private static let newFilesItem = NSToolbarItem.Identifier("webmux.newFiles")
     private static let connectItem = NSToolbarItem.Identifier("webmux.connect")
     private static let settingsItem = NSToolbarItem.Identifier("webmux.settings")
+    private static let downloadsItem = NSToolbarItem.Identifier("webmux.downloads")
 
     /// The host switcher is not a default item: `setHosts` inserts it before
-    /// the "+" while there are connections.
+    /// the "+" while there are connections. Nor is the download button:
+    /// `syncDownloadsItem` inserts it before Settings.
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.flexibleSpace, Self.connectItem, .flexibleSpace, Self.newTerminalItem, Self.newFilesItem, Self.settingsItem]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [Self.hostItem]
+        toolbarDefaultItemIdentifiers(toolbar) + [Self.hostItem, Self.downloadsItem]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -230,6 +257,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             item.view = hostPills
             item.autovalidates = false
             item.visibilityPriority = .high
+            return item
+        case Self.downloadsItem:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Downloads"
+            item.paletteLabel = "Downloads"
+            item.view = downloadsButton
+            item.autovalidates = false
             return item
         case Self.connectItem:
             let item = button(id, "Connect", "New connection… (Connections window)", "plus",

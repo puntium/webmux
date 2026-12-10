@@ -366,6 +366,65 @@ final class FilesPaneLiveTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("a.txt"), encoding: .utf8), "hello\n")
     }
 
+    /// GTK deviation 77: the app's download list hears of a download from
+    /// the moment it streams, and can cancel it.
+    @MainActor
+    func testDownloadsAreReportedToTheTrackerAndCanBeCancelled() async throws {
+        let a = try await api()
+        let dir = try fixture()
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("wm-dl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: out) }
+        let h = PaneHarness(api: a, dir: dir, cursor: "a.txt", downloadDir: out)
+        defer { h.close() }
+        try await h.wait("opened on a.txt") { h.pane.isIdle && h.pane.cursor == "a.txt" }
+        h.pane.askWhereToSave = false
+
+        struct Begun { var name: String; var dest: URL; var total: Int64?; var counter: ByteCounter }
+        var begun: [Begun] = []
+        var ended: [(UInt64, FilesDownloadOutcome, String?)] = []
+        var cancelAtOnce = false
+        h.pane.downloadTracker = FilesDownloadTracker(
+            begin: { name, dest, total, cancel in
+                let c = ByteCounter()
+                begun.append(Begun(name: name, dest: dest, total: total, counter: c))
+                if cancelAtOnce { cancel() }
+                return .init(id: UInt64(begun.count), counter: c)
+            },
+            end: { id, outcome, error in ended.append((id, outcome, error)) })
+
+        h.pane.download("\(dir)/a.txt")
+        try await h.wait("saved") { ended.count == 1 && h.pane.isIdle }
+        XCTAssertEqual(begun[0].name, "a.txt")
+        XCTAssertEqual(begun[0].dest.path, out.appendingPathComponent("a.txt").path)
+        XCTAssertEqual(begun[0].total, 6)
+        XCTAssertEqual(begun[0].counter.value, 6, "the counter followed the bytes")
+        XCTAssertEqual(ended[0].0, 1)
+        XCTAssertEqual(ended[0].1, .saved)
+        XCTAssertNil(ended[0].2)
+
+        // Cancelled from the list: nothing is left behind, and it is said.
+        cancelAtOnce = true
+        h.pane.download("\(dir)/b.md")
+        try await h.wait("cancelled") { ended.count == 2 && h.pane.isIdle }
+        XCTAssertEqual(ended[1].1, .cancelled)
+        XCTAssertEqual(h.statuses.last, "download cancelled: b.md")
+        XCTAssertEqual(h.logs.last?.0, "download cancelled")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), ["a.txt"])
+
+        // A download given up in the save dialog never had a destination:
+        // it is not reported at all. One the host refuses is not either.
+        cancelAtOnce = false
+        h.pane.saveDestinationProvider = { _, _ in nil }
+        h.pane.download("\(dir)/a.txt")
+        try await h.wait("dialog cancelled") { h.logs.filter { $0.0 == "download cancelled" }.count == 2 && h.pane.isIdle }
+        h.pane.saveDestinationProvider = nil
+        h.pane.download("\(dir)/no-such-file")
+        try await h.wait("refused") { h.logs.contains { $0.0 == "download interrupted" } && h.pane.isIdle }
+        XCTAssertEqual(begun.count, 2)
+        XCTAssertEqual(ended.count, 2)
+    }
+
     @MainActor
     func testZipPreviewAndTruncatedColumnMessages() async throws {
         let a = try await api()

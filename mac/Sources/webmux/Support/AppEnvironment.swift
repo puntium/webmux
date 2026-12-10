@@ -23,6 +23,10 @@ enum AppEnvironment {
     /// control socket's `notify-dump` and not handed to Notification Center.
     static var recordNotifications: Bool { value("WEBMUX_MAC_NOTIFY") == "record" }
 
+    /// `WEBMUX_MAC_DOWNLOAD_DIR=<folder>`: file-browser downloads are saved
+    /// there under a free name, without the save panel (smokes).
+    static var downloadDir: String? { value("WEBMUX_MAC_DOWNLOAD_DIR") }
+
     /// Another Application Support root (tests and smokes never touch the
     /// real `~/Library/Application Support/me.puntium.webmux.mac`).
     static var appSupportRoot: String? { value("WEBMUX_MAC_APP_SUPPORT") }

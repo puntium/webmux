@@ -36,6 +36,7 @@ final class WidthTests: XCTestCase {
     private let one = [false]
     private let two = [false, false]
     private let three = [false, false, false]
+    private let four = [Bool](repeating: false, count: 4)
     private let five = [Bool](repeating: false, count: 5)
     private let six = [Bool](repeating: false, count: 6)
 
@@ -286,6 +287,87 @@ final class WidthTests: XCTestCase {
         XCTAssertEqual(g.clampScroll(-40), 0)
         XCTAssertEqual(g.clampScroll(4000), 957)
         XCTAssertEqual(g.clampScroll(12.5), 13)
+    }
+
+    func testScrollAnchorPicksTheColumnClosestToTheViewportsLeftEdge() {
+        XCTAssertNil(geometry(1920, 8, WidthSettings(), []).scrollAnchor(scroll: 0))
+
+        // Columns at left 0, 957, 1914, 2871.
+        let g = geometry(1920, 8, WidthSettings(), four)
+        XCTAssertEqual(g.scrollAnchor(scroll: 0), 0)
+        XCTAssertEqual(g.scrollAnchor(scroll: 400), 0)
+        XCTAssertEqual(g.scrollAnchor(scroll: 600), 1)
+        XCTAssertEqual(g.scrollAnchor(scroll: 957), 1)
+        XCTAssertEqual(g.scrollAnchor(scroll: 1914), 2)
+
+        // With the floor remainder (2600 px, fit 3, col 858, rem 2) maxScroll
+        // 1726 is 2 px from column 2's left (1728): column 2 is the anchor.
+        let h = geometry(2600, 8, WidthSettings(), five)
+        XCTAssertEqual(h.maxScroll, 1726)
+        XCTAssertEqual(h.scrollAnchor(scroll: h.maxScroll), 2)
+    }
+
+    func testSnapScrollKeepsColumnsAlignedAcrossResizes() {
+        let s = WidthSettings()
+        func left(_ g: StripGeometry, _ i: Int) -> Double { g.columns[i].x - g.stripPad }
+
+        // A strip that does not overflow always snaps to 0.
+        XCTAssertEqual(geometry(1920, 8, s, two).snapScroll(focused: 1, anchor: 1), 0)
+
+        // Shrinking within fit 2 (1920 → 1700), viewing B|C (scroll 957, C
+        // focused): the scroll used to stay stranded at 957; now B's new left.
+        do {
+            let old = geometry(1920, 8, s, four), new = geometry(1700, 8, s, four)
+            let anchor = old.scrollAnchor(scroll: 957)
+            XCTAssertEqual(anchor, 1)
+            XCTAssertEqual(new.snapScroll(focused: 2, anchor: anchor), 847)
+            // Growing back returns to 957 (B|C).
+            XCTAssertEqual(old.snapScroll(focused: 2, anchor: new.scrollAnchor(scroll: 847)), 957)
+        }
+        // Many columns, viewing E|F with F focused, 1920 → 1700: the pixel
+        // drift (4 × 110) is more than half a column, yet E|F stays.
+        do {
+            let ten = [Bool](repeating: false, count: 10)
+            let old = geometry(1920, 8, s, ten), new = geometry(1700, 8, s, ten)
+            let anchor = old.scrollAnchor(scroll: left(old, 4))
+            XCTAssertEqual(anchor, 4)
+            XCTAssertEqual(new.snapScroll(focused: 5, anchor: anchor), left(new, 4))
+        }
+        // Shrinking across fit 2 → fit 1 snaps to the focused column; widening
+        // back keeps it on the left (C|D).
+        do {
+            let old = geometry(1920, 8, s, four), narrow = geometry(1400, 8, s, four)
+            XCTAssertEqual(narrow.snapScroll(focused: 2, anchor: old.scrollAnchor(scroll: 957)), left(narrow, 2))
+            XCTAssertEqual(old.snapScroll(focused: 2, anchor: narrow.scrollAnchor(scroll: left(narrow, 2))), left(old, 2))
+        }
+        // A pan left mid-column before the resize snaps to the nearest stop.
+        do {
+            let old = geometry(1920, 8, s, four), new = geometry(1800, 8, s, four)
+            XCTAssertEqual(new.snapScroll(focused: 1, anchor: old.scrollAnchor(scroll: 400)), 0)
+            XCTAssertEqual(new.snapScroll(focused: 1, anchor: old.scrollAnchor(scroll: 600)), left(new, 1))
+        }
+        // Floor remainder (2600 px): every focused column lands on a stop.
+        do {
+            let g = geometry(2600, 8, s, six)
+            XCTAssertEqual(g.snapScroll(focused: 3, anchor: 1), 864)
+            XCTAssertEqual(g.snapScroll(focused: 3, anchor: 2), 1728)
+            XCTAssertEqual(g.snapScroll(focused: 3, anchor: 3), 2590)
+            XCTAssertEqual(g.snapScroll(focused: 5, anchor: 0), 2590)
+        }
+        // A full column fills the viewport when focused; the column after it
+        // snaps to itself, never showing the full one half clipped.
+        do {
+            let g = geometry(1920, 8, s, [false, true, false, false])
+            XCTAssertEqual(g.snapScroll(focused: 1, anchor: 0), left(g, 1))
+            XCTAssertEqual(g.snapScroll(focused: 2, anchor: 0), left(g, 2))
+        }
+        // No geometry before (startup): revealed from 0, snapped.
+        do {
+            let g = geometry(1920, 8, s, four)
+            XCTAssertEqual(g.snapScroll(focused: 1, anchor: nil), 0)
+            XCTAssertEqual(g.snapScroll(focused: 2, anchor: nil), 957)
+            XCTAssertEqual(g.snapScroll(focused: 3, anchor: nil), 1914)
+        }
     }
 
     // MARK: Stacks

@@ -173,7 +173,7 @@ mac-client-run: mac-client ## build the bundle and open it
 # The SwiftPM tests of every mac/ target (the pure libraries and the app).
 # Each area builds in its own scratch path; this one is the app's.
 mac-test:        ## swift test for the native macOS client
-	cd mac && swift test --scratch-path .build-app
+	. mac/scripts/xcode-env.sh && cd mac && swift test --scratch-path .build-app
 
 clean:           ## remove client build output
 	rm -rf electron/dist electron/payload

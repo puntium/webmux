@@ -36,6 +36,12 @@ public struct EngineOptions {
     /// The ssh program (PATH-resolved when it has no '/').
     public var sshExecutable: String = "ssh"
     public var prober: HostProber = SocketHostProber()
+    /// Milliseconds since bytes last arrived on any connection through the
+    /// tunnel's local socket (session output, file transfers, the file
+    /// watch), or nil when that is not known. Called on the supervisor
+    /// thread; must not block. Without it, probe misses alone decide that a
+    /// tunnel is dead.
+    public var activity: (@Sendable (_ socketPath: String) -> Int?)? = nil
     public var passwordStore: PasswordStore? = nil
     /// Name of the password store for the "client started" log line.
     public var passwordStoreName: String? = nil
@@ -68,6 +74,7 @@ public final class ConnectionEngine: @unchecked Sendable {
     let sshPath: String
     let askpassPath: String
     let prober: HostProber
+    let activity: (@Sendable (String) -> Int?)?
     let passwordStore: PasswordStore?
     let localNetwork: LocalNetworkProber?
     /// macOS gates LAN connections behind a per-app grant; the probe and the
@@ -99,6 +106,7 @@ public final class ConnectionEngine: @unchecked Sendable {
         environment = options.environment
         timing = options.timing
         prober = options.prober
+        activity = options.activity
         passwordStore = options.passwordStore
         localNetwork = options.localNetwork
         onEvent = options.onEvent

@@ -20,6 +20,7 @@ optimize="${GHOSTTYKIT_OPTIMIZE:-ReleaseFast}"
   echo "$fork is missing: fetch it with: git submodule update --init gtk/ghostty" >&2
   exit 1
 }
+. "$root/mac/scripts/xcode-env.sh"
 command -v zig >/dev/null || { echo "zig not on PATH (brew install zig)" >&2; exit 1; }
 
 cmd=(zig build

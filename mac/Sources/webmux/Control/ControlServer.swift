@@ -193,6 +193,8 @@ struct ControlCommands {
         "screenshot {path}: PNG of the window (best effort; needs Screen Recording)",
         "notify-dump {clear?}: the most recent desktop notifications (conn, pane, title, body, sent), oldest first",
         "notify-click {index?}: a click on notification `index` of notify-dump (default: the latest)",
+        "downloads: the download list (items newest first: id, conn, name, dest, total, received, state, error, exists, text) and the toolbar button (visible, busy, unseen, fraction, open)",
+        "downloads-act {action: open|folder|cancel|remove|clear|toggle, id}: what a click in the download list does (toggle: the toolbar button)",
         "quit",
     ]
 
@@ -220,11 +222,65 @@ struct ControlCommands {
             guard i >= 0, i < recent.count else { return ["ok": false, "error": "index out of range"] }
             app.notifications.clicked(recent[i].target)
             return ["ok": true]
+        case "downloads": return downloads()
+        case "downloads-act": return downloadsAct(obj)
         case "quit":
             DispatchQueue.main.async { NSApp.terminate(nil) }
             return ["ok": true]
         default:
             return ["ok": false, "error": "unknown cmd \(cmd)"]
+        }
+    }
+
+    // MARK: downloads
+
+    private func downloads() -> [String: Any] {
+        let list = app.downloads
+        let button = app.mainWindow?.downloadsButton
+        return [
+            "ok": true,
+            "items": list.items.map { it in
+                [
+                    "id": Int(it.id), "conn": it.conn, "name": it.name, "dest": it.dest,
+                    "total": it.total.map { Int($0) as Any } ?? NSNull(), "received": Int(it.received),
+                    "state": it.state.rawValue, "error": it.error as Any? ?? NSNull(),
+                    "exists": list.exists(it), "text": list.subText(it),
+                ] as [String: Any]
+            },
+            "button": [
+                "visible": app.mainWindow?.isDownloadsItemShown ?? false,
+                "busy": list.anyActive,
+                "unseen": list.unseen,
+                "fraction": list.fraction as Any? ?? NSNull(),
+                "open": button?.isOpen ?? false,
+            ] as [String: Any],
+        ]
+    }
+
+    private func downloadsAct(_ obj: [String: Any]) -> [String: Any] {
+        guard let action = obj["action"] as? String else { return ["ok": false, "error": "action required"] }
+        let list = app.downloads
+        switch action {
+        case "clear":
+            list.clear()
+            return ["ok": true, "done": true]
+        case "toggle":
+            guard let button = app.mainWindow?.downloadsButton, button.window != nil else {
+                return ["ok": false, "error": "the download button is not in the toolbar"]
+            }
+            button.toggle(nil)
+            return ["ok": true, "done": true, "open": button.isOpen]
+        default:
+            break
+        }
+        guard let n = obj["id"] as? Int, n >= 0 else { return ["ok": false, "error": "id required"] }
+        let id = UInt64(n)
+        switch action {
+        case "open": return ["ok": true, "done": list.open(id)]
+        case "folder": return ["ok": true, "done": list.showInFolder(id)]
+        case "cancel": return ["ok": true, "done": list.cancel(id)]
+        case "remove": return ["ok": true, "done": list.remove(id)]
+        default: return ["ok": false, "error": "unknown action \(action)"]
         }
     }
 

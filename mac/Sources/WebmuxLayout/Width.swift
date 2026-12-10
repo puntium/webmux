@@ -238,6 +238,54 @@ public struct StripGeometry: Sendable, Equatable {
         let maxEnd = max(0, last.right + stripPad - viewport)
         return scroll > maxEnd ? clampScroll(maxEnd) : nil
     }
+
+    /// The column whose left edge (with the strip padding) is closest to
+    /// `scroll`; nil for an empty strip. Captured before a refit so
+    /// `snapScroll` keeps the same leftmost column anchored when the focused
+    /// column still fits beside it (GTK deviation 79).
+    public func scrollAnchor(scroll: Double) -> Int? {
+        var best: Int?
+        var bestDist = Double.infinity
+        for (i, c) in columns.enumerated() {
+            let d = abs((c.x - stripPad) - scroll)
+            if d < bestDist {
+                bestDist = d
+                best = i
+            }
+        }
+        return best
+    }
+
+    /// The scroll offset after a refit (window resize, a width setting, the
+    /// cell width). Always a column-aligned stop `clampScroll(c.x -
+    /// stripPad)` (0 and `maxScroll` among them, through the clamp), with
+    /// column `focused` whole on screen (strip padding either side); among
+    /// the stops that allow that, the column closest to `anchor` (0 when
+    /// there was no geometry before).
+    public func snapScroll(focused: Int?, anchor: Int?) -> Double {
+        if columns.isEmpty || maxScroll <= 0 { return 0 }
+        var minS: Double = 0
+        var maxS = maxScroll
+        if let ci = focused, ci >= 0, ci < columns.count {
+            let c = columns[ci]
+            minS = clampScroll(c.right + stripPad - viewport)
+            maxS = clampScroll(c.x - stripPad)
+            if minS > maxS { minS = maxS }
+        }
+        let want = min(max(anchor ?? 0, 0), columns.count - 1)
+        var bestS = maxS
+        var bestDist = Int.max
+        for (i, c) in columns.enumerated() {
+            let s = clampScroll(c.x - stripPad)
+            if s < minS || s > maxS { continue }
+            let d = abs(i - want)
+            if d < bestDist {
+                bestDist = d
+                bestS = s
+            }
+        }
+        return bestS
+    }
 }
 
 /// app.js SCROLL_TAU_MS: the strip's scroll chase time constant.

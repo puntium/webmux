@@ -15,7 +15,7 @@ spec, PARITY §§ 3–5); this is a 1:1 port of its semantics.
 | `layout.zig` | (module) | |
 | `layout/Layout.zig` | `Layout.swift`, `LayoutCommand.swift` | `Layout`, `Column`, `Pane`, `PaneKind`, `Position`, `Direction`, `HorizontalDirection`, `VerticalDirection`, `LayoutError`, `LayoutInvariantError`; `Command` → `LayoutCommand` (raw values are the app.js names) |
 | `layout/change.zig` | `Change.swift` | `Snapshot` → `LayoutSnapshot`, `Change` → `LayoutChange`, `Slot`, `Neighbour`, `Origin`, `PaneChange`, `DividerChange`, `ColumnChange`, `Leaving`; plus `Layout.snapshot()` and `Layout.recording { … }` |
-| `layout/width.zig` | `Width.swift` | `Metrics` → `StripMetrics`, `Settings` → `WidthSettings`, `ColumnWidths`, `ColumnBox`, `StripGeometry` (+ `clampScroll`, `revealTarget`, `endChaseTarget`), `ChaseStep`, `scrollTauMs`, `Span`, `StackGeometry` |
+| `layout/width.zig` | `Width.swift` | `Metrics` → `StripMetrics`, `Settings` → `WidthSettings`, `ColumnWidths`, `ColumnBox`, `StripGeometry` (+ `clampScroll`, `revealTarget`, `endChaseTarget`, `scrollAnchor`, `snapScroll`), `ChaseStep`, `scrollTauMs`, `Span`, `StackGeometry` |
 | `layout/persist.zig` | `Persistence.swift` | `LayoutPersistence` (`serialize`/`encode`, `parse`, `parseSaved`, `reconcile`, `load`, `relativePath(hostSlug:)`, `saveDebounce`) |
 | (std.json) | `JSON.swift` | internal: ordered, strict, non-recursive JSON parser/writer (see below) |
 | `layout/testing.zig` | `Tests/…/LayoutSpec.swift` | the `a,b^*|!c` spec strings, `expectLayout`, `expectSizes`, `expectSame` |

@@ -5,6 +5,7 @@ import AppKit
 import os
 import GhosttyKit
 import WebmuxConnection
+import WebmuxHost
 import WebmuxLayout
 import WebmuxPanels
 import WebmuxTerminal
@@ -28,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var control: ControlServer?
     /// Desktop notifications from the hosts' sessions (OSC 9 / OSC 777).
     let notifications = DesktopNotifications()
+    /// Every file-browser download of the app (the toolbar's download
+    /// button); the finished ones are kept in `downloads.json`.
+    let downloads = DownloadList(historyURL: URL(fileURLWithPath: AppEnvironment.paths().root).appendingPathComponent("downloads.json"))
     private var observers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
     /// One workspace per connected host (and the dev host), creation order.
@@ -64,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let window = MainWindowController(ghostty: ghostty)
+        let window = MainWindowController(ghostty: ghostty, downloads: downloads)
         self.mainWindow = window
         if let engine {
             let hub = HostHub(engine: engine, window: window, app: self)
@@ -81,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // The file-browser pane kind, once for every workspace.
-        let factory = FilesPaneFactory(engine: engine) { [weak window] in window?.window }
+        let factory = FilesPaneFactory(engine: engine, downloads: downloads) { [weak window] in window?.window }
         filesFactory = factory
         WorkspacePaneFactories.shared.register(.files, factory)
 
@@ -189,6 +193,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         options.passwordStoreName = "keychain"
         options.version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         if let ssh = AppEnvironment.sshExecutable { options.sshExecutable = ssh }
+        // GTK deviation 78: a tunnel whose probes miss is kept while data
+        // still arrives through it, whichever side reads it: the terminals'
+        // session sockets (the Zig backend) or the Swift host client (file
+        // transfers, the file watch, API calls).
+        options.activity = { path in
+            let zig = path.withCString { ghostty_webmux_activity_since_ms($0) }
+            let ours = HostActivity.sinceMs(path)
+            switch (zig >= 0 ? Int(clamping: zig) : nil, ours) {
+            case let (a?, b?): return min(a, b)
+            case let (a?, nil): return a
+            case let (nil, b): return b
+            }
+        }
         options.onEvent = { [weak self] event in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.hub?.handle(event) }

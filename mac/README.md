@@ -20,6 +20,13 @@ make mac-client-run          # ... and open it
 make mac-test                # swift test (all mac/ targets)
 ```
 
+`xcodebuild`, the Metal compiler and XCTest exist only in the full Xcode. If
+`xcode-select -p` prints `/Library/Developer/CommandLineTools`, the make
+targets and `scripts/` still work (they source `scripts/xcode-env.sh`, which
+points them at `/Applications/Xcode.app`), but a bare `swift test` does not
+find XCTest: either run `sudo xcode-select -s /Applications/Xcode.app` once,
+or prefix it with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
 `make payload-pack` packs `electron/payload/` from the Linux host binaries
 already in `host/dist/` (`node deploy/build-payload.js`, no nix; the binaries
 themselves come from `make host`, which needs nix). `scripts/bundle.sh
@@ -122,6 +129,9 @@ opens. The bundle takes the same variables: `open --env
 WEBMUX_MAC_DEV_SOCKET=… --env WEBMUX_MAC_CONTROL=… dist/webmux.app`.
 `WEBMUX_MAC_NOTIFY=record` keeps desktop notifications out of Notification
 Center (they are still listed by `notify-dump`).
+`WEBMUX_MAC_DOWNLOAD_DIR=<folder>` saves file-browser downloads there under
+a free name without the save panel, so a smoke can download (`key D` with
+`shift` in a file browser, then `downloads`).
 `WEBMUX_MAC_SSH=<program>` replaces `ssh` (the tests' fake ssh in
 `Tests/WebmuxConnectionTests/Fixtures/fake-ssh` with its `FAKE_*` variables
 makes a connect flow run without a network).
@@ -135,7 +145,7 @@ on the remote host), so `GHOSTTY_RESOURCES_DIR` is not set.
 ## Test
 
 ```sh
-cd mac && swift test                       # everything (about 50 s; 343 tests on 2026-11-07, 1 skipped)
+cd mac && swift test                       # everything (about 55 s; 368 tests on 2026-12-09, 1 skipped)
 cd mac && swift test --filter WebmuxTerminalTests   # one bundle
 ```
 
@@ -153,18 +163,19 @@ runs its engine against the fake `ssh` and fake host in
 directory is `exclude`d, not a resource). Neither touches the `dev` instance,
 so `swift test` can run while the dev app is up.
 
-Per bundle: `WebmuxLayoutTests` (126) the layout model against the shared spec
+Per bundle: `WebmuxLayoutTests` (128) the layout model against the shared spec
 traces; `WebmuxHostTests` (43) HTTP/WS/SSE over socketpairs and a fake server,
-plus the live host; `WebmuxConnectionTests` (44) profiles, Keychain, ssh
-command, engine, deploy; `WebmuxTerminalTests` (43) the event conversion, the
+plus the live host; `WebmuxConnectionTests` (45) profiles, Keychain, ssh
+command, engine, deploy; `WebmuxTerminalTests` (51) the event conversion, the
 config text, both palettes through the real C API, links, image paste, and
 live pane semantics against its own dev host (`term-tests`);
-`WebmuxWorkspaceTests` (23) geometry/animation arithmetic and the live
-workspace against `ws-tests`; `WebmuxFilesTests` (38, the PNG snapshot test
+`WebmuxWorkspaceTests` (28) geometry/animation arithmetic and the live
+workspace against `ws-tests`; `WebmuxFilesTests` (40, the PNG snapshot test
 skipped unless `WEBMUX_FILES_SNAPSHOT_DIR` is set) paths, state, markdown,
-zip, transfers and the live pane; `WebmuxPanelsTests` (25) the status
-mapping, profile form, log filter, menu table, HUD timer, URL kinds;
-`webmuxTests` (1) the control command table. Everything that needs the whole
+zip, transfers and the live pane; `WebmuxPanelsTests` (30) the status
+mapping, profile form, log filter, menu table, HUD timer, URL kinds, the
+download list;
+`webmuxTests` (3) the control command table and the notification record. Everything that needs the whole
 app is verified by running it against the dev host through the control socket
 (the smoke below); the contract's rule 5.
 
@@ -202,6 +213,8 @@ printf '%s\n' '{"cmd":"text","text":"echo wm-$((6*7))\n"}' '{"cmd":"wait","conta
 | `screenshot` | `path`, `kind?` (as `window`; default `main`) | `{ok, path, width, height, note}`; `CGWindowListCreateImage` of that window — **blank without Screen Recording permission** (the Metal content is checked through `dump`, not pixels) |
 | `notify-dump` | `clear?` | `{ok, shown: [{conn, pane, title, body, sent}]}`: the last 32 desktop notifications, oldest first (`sent` false: recorded only — no bundle, `WEBMUX_MAC_NOTIFY=record`, or the user was looking at that pane) |
 | `notify-click` | `index?` (default: the latest) | `{ok}`; what a click on that notification does: the window to the front, its host shown, its pane focused |
+| `downloads` | — | `{ok, items: [{id, conn, name, dest, total, received, state: active\|saved\|failed\|cancelled, error, exists, text}], button {visible, busy, unseen, fraction, open}}`: the download list, newest first, and its toolbar button |
+| `downloads-act` | `action` (`open\|folder\|cancel\|remove\|clear\|toggle`), `id` | `{ok, done}`; what a click in the download list does (`toggle`: the toolbar button's popover, with `open`) |
 | `quit` | — | `{ok}`, then the app terminates (engine shutdown bounded at 3 s) |
 | `help` | — | the command list |
 
@@ -354,7 +367,8 @@ WebmuxTerminal/
 WebmuxLayout/, WebmuxHost/, WebmuxConnection/      the pure libraries (see their tests)
 WebmuxWorkspace/   WorkspaceController, WorkspaceView, PaneFrame, TerminalPane, WorkspacePane(+Factories), WorkspaceCommand
 WebmuxFiles/       FilesPaneView (+ columns, preview, markdown, zip, uploads, save)
-WebmuxPanels/      Connections / Settings / Log window controllers, StatusHUD, LinkChooser, MenuSpec, ThemeController
+WebmuxPanels/      Connections / Settings / Log window controllers, StatusHUD, LinkChooser, MenuSpec, ThemeController,
+                   DownloadList + DownloadsButton (the toolbar's download list)
 webmux/
   App/        main.swift (manual NSApplication), AppDelegate, HostHub, HostWorkspace (a connection's workspace
               wired to the chrome), FilesPane (+ factory), MainWindowController (+ PaneCommandTarget), MainMenu, PaneCommands

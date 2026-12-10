@@ -67,6 +67,9 @@ final class SocketConnection: @unchecked Sendable {
     private var writeCancelPending = false
     private var interrupted = false
     private var closed = false
+    /// The host socket this connection was made to: reads that return bytes
+    /// stamp it in `HostActivity`. Nil for an adopted descriptor.
+    private var activityPath: String?
 
     // Reader-owned buffer (touched on the queue, by one reader at a time).
     private var rbuf = [UInt8](repeating: 0, count: SocketConnection.readBufferSize)
@@ -119,7 +122,9 @@ final class SocketConnection: @unchecked Sendable {
         let flags = fcntl(fd, F_GETFL, 0)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw HostError.system(errno: errno) }
         ok = true
-        return SocketConnection(fd: fd)
+        let conn = SocketConnection(fd: fd)
+        conn.activityPath = path
+        return conn
     }
 
     /// Adopt an already connected stream socket (tests: socketpair). The
@@ -293,6 +298,7 @@ final class SocketConnection: @unchecked Sendable {
             }
             if n >= 0 {
                 if n == 0 && interrupted { throw HostError.cancelled }
+                if n > 0, let p = activityPath { HostActivity.stamp(p) }
                 return .bytes(n)
             }
             switch errno {

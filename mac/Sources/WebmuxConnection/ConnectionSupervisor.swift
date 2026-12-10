@@ -753,6 +753,7 @@ final class ConnectionSupervisor: @unchecked Sendable {
         }
         var chunk = [UInt8](repeating: 0, count: 4096)
         var misses = 0
+        var held = false // past the miss limit, kept because data still arrives
         var answered = false
         let started = Util.monoMs()
         var nextProbe = started
@@ -834,6 +835,7 @@ final class ConnectionSupervisor: @unchecked Sendable {
                         log(.info, "probe: server answering again", [LogField("misses", misses)])
                     }
                     misses = 0
+                    held = false
                     onServerUp()
                     nextProbe = after + Int64(t.probeIntervalMs)
                 } else {
@@ -851,11 +853,22 @@ final class ConnectionSupervisor: @unchecked Sendable {
                     } else {
                         misses += 1
                         log(.warn, "probe missed (\(misses)/\(t.probeMisses))", [LogField("error", (miss?.isEmpty == false) ? miss! : "no answer")])
-                        if misses >= t.probeMisses {
+                        // Dead means no answers *and* nothing arriving: a
+                        // slow link whose sessions still receive output is
+                        // worth more than a fresh tunnel over the same link.
+                        let quiet = engine.activity?(local)
+                        if misses < t.probeMisses {
+                            nextProbe = after + Int64(t.probeIntervalMs)
+                        } else if let quiet, quiet < t.probeQuietMs {
+                            if !held {
+                                log(.warn, "probe: no answer, but data is still arriving — keeping the tunnel",
+                                    [LogField("misses", misses), LogField("lastDataMs", quiet)])
+                            }
+                            held = true
+                            nextProbe = after + Int64(t.probeIntervalMs)
+                        } else {
                             giveUp(p, misses: misses, started: started, why: "server unreachable through the tunnel — reconnecting")
                             killed = true
-                        } else {
-                            nextProbe = after + Int64(t.probeIntervalMs)
                         }
                     }
                 }

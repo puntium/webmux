@@ -49,6 +49,13 @@ final class Fixture: @unchecked Sendable {
     private var _states: [ConnectionState] = []
     private var _settings = 0
     private var _probes = 0
+    /// What the activity hook reports: ms since data last arrived
+    /// (negative: not known).
+    private var _quietMs = -1
+    var quietMs: Int {
+        get { lock.withLock { _quietMs } }
+        set { lock.withLock { _quietMs = newValue } }
+    }
 
     init() throws {
         root = "/tmp/wm-ct-\(Util.randomHex(bytes: 4))"
@@ -140,6 +147,7 @@ final class Fixture: @unchecked Sendable {
         t.probeIntervalMs = 150
         t.probeRetryMs = 40
         t.probeMisses = 3
+        t.probeQuietMs = 500
         t.probeFirstAnswerMs = 1200
         t.retryMinMs = 300
         t.retryMaxMs = 1200
@@ -160,6 +168,10 @@ final class Fixture: @unchecked Sendable {
         var o = EngineOptions(paths: paths, environment: env)
         o.sshExecutable = path("bin/ssh")
         o.prober = ClosureHostProber { [self] sock, _ in self.probe(sock) }
+        o.activity = { [self] _ in
+            let v = self.quietMs
+            return v < 0 ? nil : v
+        }
         o.passwordStore = passwords
         o.passwordStoreName = "memory"
         o.localNetwork = lan
