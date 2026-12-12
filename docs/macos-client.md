@@ -50,7 +50,7 @@ promise. Upstream ships no prebuilt GhosttyKit (only the VT-only
 `ghostty-vt.xcframework`). So:
 
 - we build GhosttyKit ourselves from the fork, pinned at the fork's base
-  (`vt-1.0.0` today) and rebased with it;
+  (`vt-1.1.0` today) and rebased with it;
 - the Swift wrapper that talks to the C API is **copied from Ghostty's
   `macos/Sources/Ghostty/` and trimmed**, and must be re-diffed against
   upstream at every rebase (the files carry a header naming their origin
