@@ -243,6 +243,57 @@ final class FilesPaneLiveTests: XCTestCase {
         h.escape()
     }
 
+    /// Coming back to the pane lists what it shows again (F-61), and so does
+    /// a change on the host (F-59), but neither takes the view apart: the
+    /// columns and the preview stay up while the new listings load, so a
+    /// drilled-in file does not animate in a second time.
+    @MainActor
+    func testRelistingKeepsColumnsAndPreviewInPlace() async throws {
+        let a = try await api() // first: starting the host empties its HOME
+        let dir = try fixture()
+        let inner = "\(dir)/sub/inner"
+        let h = PaneHarness(api: a, dir: inner, cursor: "d.txt")
+        defer { h.close() }
+        try await h.wait("preview d.txt") { h.pane.isIdle && h.pane.previewBodyText == "deep" }
+        h.right()
+        XCTAssertTrue(h.pane.isDrilled)
+
+        // Past the drill's scroll, and older than the second a focus refresh spares.
+        try await Task.sleep(for: .milliseconds(1100))
+        let directories = h.pane.columnDirectories
+        let columns = directories.map { h.pane.column(showing: $0) }
+        let preview = try XCTUnwrap(h.pane.previewView)
+        let scrolled = h.pane.horizontalScroll.offset
+        func assertInPlace(_ when: String) {
+            XCTAssertTrue(h.pane.previewView === preview, "\(when): the preview was rebuilt")
+            XCTAssertEqual(h.pane.previewBodyText, "deep", when)
+            XCTAssertTrue(h.pane.isDrilled, "\(when): no longer drilled")
+            XCTAssertEqual(h.pane.columnDirectories, directories, when)
+            for (d, c) in zip(directories, columns) {
+                XCTAssertTrue(h.pane.column(showing: d) === c, "\(when): the column for \(d) was rebuilt")
+                XCTAssertNil(h.pane.columnMessage(for: d), "\(when): \(d) shows a message instead of its listing")
+            }
+            XCTAssertEqual(h.pane.cursor, "d.txt", when)
+            XCTAssertEqual(h.pane.horizontalScroll.offset, scrolled, when)
+        }
+
+        // Focus leaves the pane and comes back (⌘H / ⌘L to another pane and back).
+        h.window.makeFirstResponder(nil)
+        h.window.makeFirstResponder(h.pane)
+        XCTAssertFalse(h.pane.isIdle, "the refocus did not list the columns again")
+        assertInPlace("right after the refocus")
+        try await h.waitIdle()
+        try await Task.sleep(for: .milliseconds(400)) // a scroll animation, had one started
+        assertInPlace("after the refocus settled")
+
+        // A change on the host arrives through the watch stream.
+        try await h.wait("watch ready") { h.pane.readyWatches.contains(inner) }
+        try "new".write(toFile: "\(inner)/e.txt", atomically: true, encoding: .utf8)
+        try await h.wait("watch delivered e.txt") { h.pane.isIdle && (h.pane.listedNames(in: inner)?.contains("e.txt") ?? false) }
+        try await Task.sleep(for: .milliseconds(400))
+        assertInPlace("after a change on the host")
+    }
+
     @MainActor
     func testWatchStreamAndUpload() async throws {
         let a = try await api() // first: starting the host empties its HOME

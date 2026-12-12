@@ -131,6 +131,10 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
     /// The listing column showing `dir` (tests).
     func column(showing dir: String) -> FilesColumnView? { columns[dir] }
 
+    /// The preview view, if one is shown (tests: the same view means it was
+    /// not taken down and put up again).
+    var previewView: FilesPreviewView? { preview }
+
     public func listedNames(in dir: String) -> [String]? {
         if case .listing(let l)? = cache[dir]?.content { return l.entries.map(\.name) }
         return nil
@@ -177,6 +181,8 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
     private struct CacheEntry {
         var time: Date
         var content: ColumnContent
+        /// Listed again at the next render, and shown as it is until then.
+        var stale = false
     }
     private static let listTTL: TimeInterval = 4
     private var cache: [String: CacheEntry] = [:]
@@ -325,8 +331,11 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
 
     // MARK: - listings (F-12)
 
+    /// What to show for `dir` now. A listing that is stale or past its TTL
+    /// is fetched again and shown meanwhile, so a column never goes back to
+    /// "loading" once it has been listed.
     private func listing(_ dir: String) -> ColumnContent {
-        if let e = cache[dir], Date().timeIntervalSince(e.time) < Self.listTTL { return e.content }
+        if let e = cache[dir], !e.stale, Date().timeIntervalSince(e.time) < Self.listTTL { return e.content }
         fetch(dir)
         return cache[dir]?.content ?? .loading
     }
@@ -349,7 +358,17 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
         FilesPaths.chain(state.dir).contains(dir) || rightmostDir == dir
     }
 
+    /// Forget `dir`'s listing; its column shows "loading" until the new one
+    /// arrives. For the pane's own changes (rename, delete, upload), where
+    /// the cursor may already name an entry the old listing does not have.
     private func invalidate(_ dir: String) { cache.removeValue(forKey: dir) }
+
+    /// List `dir` again but keep showing what is there. For a refresh that
+    /// nothing in the pane asked for (focus coming back, a change on the
+    /// host): forgetting the listing instead would empty the cursor's column
+    /// for a moment, which takes down the preview and its drill and then
+    /// animates them back in.
+    private func markStale(_ dir: String) { cache[dir]?.stale = true }
 
     /// The cursor directory's entries as known now.
     private var cursorEntries: [DirectoryEntry] { cache[state.dir]?.content.entries ?? [] }
@@ -633,7 +652,7 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
     }
 
     private func changed(_ dir: String) {
-        invalidate(dir)
+        markStale(dir)
         if isRenaming { return } // F-51
         watchTimer?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -645,14 +664,15 @@ public final class FilesPaneView: NSView, FilesColumnDelegate, FilesPreviewDeleg
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: item)
     }
 
-    /// Focus refresh (F-61): drop cache entries older than 1 s and re-list
-    /// every column shown.
+    /// Focus refresh (F-61): list every column shown again, except those
+    /// listed in the last second. The old listings stay up until the new
+    /// ones arrive.
     public func refreshAll() {
         if closed { return }
         if openFailed != nil { open(); return }
         guard opened, shown else { return }
         let now = Date()
-        for (dir, e) in cache where now.timeIntervalSince(e.time) > 1 { cache.removeValue(forKey: dir) }
+        for (dir, e) in cache where now.timeIntervalSince(e.time) > 1 { markStale(dir) }
         if isRenaming { return }
         rerender()
     }
