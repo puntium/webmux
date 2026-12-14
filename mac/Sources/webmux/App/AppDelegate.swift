@@ -39,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var filesFactory: FilesPaneFactory?
     /// Dev mode's host view (no hub entry behind it).
     private var devHostView: HostContentView?
+    /// `state.json`: the connections, their order and the front host across
+    /// runs (deviation 38). Nil in dev mode and without an engine.
+    private var stateKeeper: AppStateKeeper?
 
     /// Dev mode: `WEBMUX_MAC_DEV_SOCKET=<unix socket path>` opens one workspace
     /// on that host without ssh.
@@ -134,9 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshHosts()
             window.setTitle("webmux (dev)", subtitle: "")
             StatusHUD.setFront("dev", in: window.window)
-        } else {
-            // W-04 / deviation 67: startup shows the Connections window over the
-            // landing view; nothing connects by itself.
+        } else if !restoreState() {
+            // W-04 / deviation 67: with no host to put in front, startup shows
+            // the Connections window over the landing view.
             showConnections(nil)
         }
 
@@ -235,6 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // The state as the user left it, before anything is torn down.
+        stateKeeper?.finish()
         control?.stop()
         settings?.flushPendingSave()
         // Save every layout and free the surfaces before the app, so the
@@ -257,6 +262,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         ghostty = nil
+    }
+
+    // MARK: State across runs (deviation 38)
+
+    /// Launch: read `state.json`, connect what it names and start keeping
+    /// the file current. Returns whether a host is in front.
+    private func restoreState() -> Bool {
+        guard let engine, let hub, !AppEnvironment.isDevMode else { return false }
+        let keeper = AppStateKeeper(url: URL(fileURLWithPath: AppEnvironment.paths().stateFile))
+        stateKeeper = keeper
+        var front = false
+        if let saved = keeper.toRestore {
+            let plan = saved.restore(profiles: engine.profiles)
+            keeper.beginRestore()
+            for name in plan.missing {
+                engine.log.warn(nil, "saved connection not restored: its profile is gone", [LogField("profile", name)])
+            }
+            engine.log.info(nil, "restoring the saved state", [
+                LogField("connections", plan.hosts.map(\.name).joined(separator: ", ")), LogField("front", optional: plan.front),
+            ])
+            front = hub.restore(plan)
+        } else if keeper.gaveUp, let saved = keeper.loaded, !saved.connections.isEmpty {
+            engine.log.warn(nil, "saved state not restored: webmux quit unexpectedly \(saved.unsettled) times in a row while restoring it", [
+                LogField("connections", saved.connections.map(\.name).joined(separator: ", ")),
+            ])
+            StatusHUD.show("connections not restored: webmux quit unexpectedly while restoring them", in: mainWindow?.window)
+        }
+        keeper.start { [weak self] in self?.captureState() ?? AppState() }
+        return front
+    }
+
+    /// The state to save: the hub's connections in order, each by its
+    /// profile's id, and the one in front.
+    private func captureState() -> AppState {
+        guard let engine, let hub else { return AppState() }
+        var ids: [String: String] = [:]
+        for p in engine.profiles { ids[p.name] = p.id }
+        var state = AppState()
+        for e in hub.entries {
+            // No profile: it was deleted and the connection is on its way out.
+            guard let id = ids[e.name] else { continue }
+            state.connections.append(AppState.Connection(profile: id, name: e.name, zoom: e.view.zoom))
+            if hub.active == e.name { state.front = id }
+        }
+        return state
+    }
+
+    /// Something `state.json` holds changed (the hub, on every refresh).
+    func stateChanged() {
+        stateKeeper?.noteChanged()
     }
 
     // MARK: Panels
@@ -344,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func hostDidConnect(_ view: HostContentView) {
         Self.logger.info("host connected: \(view.name, privacy: .public) socket \(view.socketPath ?? "-", privacy: .public)")
         guard let ghostty, let socket = view.socketPath else { return }
+        let zoom = view.zoom
         if let old = view.workspace {
             old.stop()
             workspaces.removeAll { $0 === old }
@@ -364,6 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let self, view != nil, view === self.devHostView { self.refreshHosts() }
         }
         view.workspace = ws
+        view.zoom = zoom
         workspaces.append(ws)
         ws.start()
         refreshHosts()

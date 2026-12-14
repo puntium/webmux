@@ -421,6 +421,28 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(e.lastProfile, "c")
     }
 
+    func testRestoreConnectsInOrderAndLeavesLastProfileAlone() throws {
+        _ = try f.buildPayload("v1")
+        var e = try f.start()
+        f.addProfile("a", "me@box", "")
+        f.addProfile("b", "me@box", "other")
+        f.addProfile("c", "me@box", "third")
+        XCTAssertNil(e.connect("b"))
+        f.waitState("b", .connected, 8000)
+        f.stop()
+        // the next run: what the app's saved state names, in its order
+        e = try f.start()
+        XCTAssertEqual(e.snapshot().count, 0)
+        XCTAssertNil(e.restore("c"))
+        XCTAssertNil(e.restore("a"))
+        XCTAssertEqual(e.restore("nope"), "no such profile")
+        XCTAssertEqual(e.snapshot().map { $0.name }, ["c", "a"])
+        f.waitState("c", .connected, 8000)
+        f.waitState("a", .connected, 8000)
+        XCTAssertEqual(e.lastProfile, "b")
+        f.expectLog("restore requested")
+    }
+
     func testALiveConnectionKeepsWhatItHolds() throws {
         _ = try f.buildPayload("v1")
         let e = try f.start()

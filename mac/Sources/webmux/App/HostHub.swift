@@ -1,8 +1,10 @@
 // The chrome's state (reference: chrome/hub.zig; electron/main.js "Window &
 // views" and "Connections"): one entry per live connection in connection
 // order, which host is in front, and the view rules —
-//   - startup opens the Connections window; nothing connects by itself (W-04,
-//     deviation 67);
+//   - startup connects what was live when the app last ran, in the same
+//     order, with the same host in front (`restore`, deviation 38); with
+//     nothing to restore, or no host in front, it opens the Connections
+//     window (W-04, deviation 67);
 //   - connecting from the window marks the entry `reveal`: its workspace comes
 //     to the front when the server first answers, unless the user navigated
 //     anywhere in the meantime (X-18, X-25, X-28);
@@ -128,8 +130,26 @@ final class HostHub {
         refresh()
     }
 
+    /// Launch (deviation 38): connect the profiles a saved state names, in
+    /// its order, which is the pills' order, and put its front host in
+    /// front at once (its placeholder until the server answers; a failure
+    /// then opens the Connections window, X-20). Returns whether a host is
+    /// in front.
+    func restore(_ plan: AppState.Restore) -> Bool {
+        for h in plan.hosts {
+            if let err = engine.restore(h.name) {
+                engine.log.warn(h.name, "connection not restored", [LogField("error", err)])
+            }
+        }
+        reconcile()
+        for h in plan.hosts { entry(named: h.name)?.view.zoom = h.zoom }
+        if let front = plan.front, entry(named: front) != nil { show(front, user: false) }
+        return active != nil
+    }
+
     /// Push the current state to the window and the Connections window.
     func refresh() {
+        app.stateChanged()
         window.setHosts(hostList)
         if let e = activeEntry {
             var retry: Int?

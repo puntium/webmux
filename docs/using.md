@@ -36,6 +36,12 @@ each pill carries a minimap of that host's panes (the focused one
 highlighted, the on-screen part outlined when the strip scrolls); click
 a pane in it to jump straight to that pane.
 
+The macOS client remembers which hosts were connected, in what order and
+which one was in front, and connects them again when it next starts,
+after a crash as well as after a quit. A host you disconnect is not
+brought back; one that cannot be reached shows as failed, to reconnect
+or disconnect. The other clients start on the Connections page.
+
 **Instances.** A profile's instance name (blank = `default`) selects which
 named server/pty-host pair it talks to on the host. Distinct instances are
 fully independent — own sockets, own sessions — so several webmux setups

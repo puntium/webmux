@@ -353,7 +353,14 @@ public final class ConnectionEngine: @unchecked Sendable {
     @discardableResult
     public func connect(_ name: String) -> String? { connect(name, why: "connect") }
 
-    func connect(_ name: String, why: String) -> String? {
+    /// The connect of a connection that was live when the app last ran (the
+    /// app's saved state, `state.json`): as `connect`, but `lastProfile`
+    /// stays what the user last connected by hand. Connections come up in
+    /// the order they are restored in (the pills' order).
+    @discardableResult
+    public func restore(_ name: String) -> String? { connect(name, why: "restore", remember: false) }
+
+    func connect(_ name: String, why: String, remember: Bool = true) -> String? {
         lock.withLock {
             reap()
             if _quitting { return "quitting" }
@@ -372,8 +379,10 @@ public final class ConnectionEngine: @unchecked Sendable {
                 c.start()
             }
             c.setProfile(p)
-            store.setLastProfile(name)
-            _ = store.save() // lastProfile
+            if remember {
+                store.setLastProfile(name)
+                _ = store.save() // lastProfile
+            }
             c.requestConnect(why)
             return nil
         }

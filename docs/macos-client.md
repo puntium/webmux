@@ -1,6 +1,6 @@
 # Native macOS client: `webmux.app` (Swift/AppKit shell on GhosttyKit)
 
-Status (2026-12-09): **the GTK client's work of 2026-12-01…02 is ported (the download button with progress and a history list, a tunnel kept on probe misses while data still arrives, the scroll snapped to column edges on a resize; the rest of that work does not apply to the Mac, see deviations 34–37).** Before that (2026-11-23): **the GTK client's work of 2026-11-10…20 is ported (desktop notifications, panes out of view stop rendering, the upload button per column, the link request after a click).** Before that (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
+Status (2026-12-13): **the app keeps its state across runs (`state.json`: the live connections, their order, the host in front; restored at launch, deviation 38).** Before that (2026-12-09): **the GTK client's work of 2026-12-01…02 is ported (the download button with progress and a history list, a tunnel kept on probe misses while data still arrives, the scroll snapped to column edges on a resize; the rest of that work does not apply to the Mac, see deviations 34–37).** Before that (2026-11-23): **the GTK client's work of 2026-11-10…20 is ported (desktop notifications, panes out of view stop rendering, the upload button per column, the link request after a click).** Before that (2026-11-07): **phases 1–3 done (seam, GhosttyKit, dev host; Swift foundation; the four feature areas, integrated into one app); phase 4: the fork pass is done; the planned PARITY audit was dropped on 2026-11-07 (good enough to use; tweaks come from use).** Remaining work is the Open items list. This is the
 contract the client is built against, in the spirit of
 [native-client.md](native-client.md) (the Linux client). It is deliberately
 specific; when the code and this document disagree, fix one of them in the
@@ -209,6 +209,7 @@ The status is the pill's colour and the window subtitle.
 | Link chooser modal | `NSAlert` sheet |
 | Native menus from `main.js` | the same menus with the macOS accelerators column from PARITY § 5 (⌘ chords) |
 | localStorage per host | `~/Library/Application Support/<bundle id>/layout/<host-slug>.json` |
+| (nothing: every start is the connection page) | `~/Library/Application Support/<bundle id>/state.json`: the live connections by profile id, their order, the one in front; restored at launch (deviation 38) |
 | `config.json` + `passwordEnc` (safeStorage) | `config.json` without passwords; passwords in the **Keychain** (generic password, service = bundle id, account = profile id) |
 | xterm.js file-browser Miller columns | `NSBrowser` (the native Miller-column control) or three `NSTableView`s if NSBrowser fights us; previews in `NSImageView`/`NSTextView`/`WKWebView`-free markdown via `AttributedString(markdown:)`; upload via drop and `NSOpenPanel`; download via `NSSavePanel` / default folder |
 | Dark/light theme setting | `NSApp.appearance` (system / dark / light) and the two terminal palettes (T-05, T-06) |
@@ -430,6 +431,37 @@ Panels and app (`Sources/WebmuxPanels`, `Sources/webmux/App`):
     never takes keyboard focus" (a workspace that is not in front is out
     of the window, so `makeFirstResponder` cannot reach it).
 
+38. The app keeps its state across runs and restores it at launch
+    (user's direction of 2026-12-13; W-04 and X-08 say nothing connects
+    at startup, and the Electron and GTK clients still do not).
+    `<Application Support>/state.json` holds the live connections in the
+    pills' order, each as a pointer to its profile (the profile's id,
+    which survives a rename, plus its name as the fallback and for a
+    reader; no other field of the profile), the id of the one in front,
+    and each workspace's zoom. Panes, sizes and the focused pane stay in
+    the layout files, the sessions on the hosts, the window's frame in
+    AppKit's autosave. `AppStateKeeper` writes the file 0.5 s after the
+    hub changes, every 30 s as a catch-all (zoom changes without telling
+    it), and at quit before anything is torn down; an unchanged state is
+    not written again. So a crash leaves the last save, and the next
+    launch restores from it exactly as after a quit. At launch
+    (`AppDelegate.restoreState`, `HostHub.restore`) the profiles are
+    connected in the saved order with `ConnectionEngine.restore` (a
+    connect that leaves `lastProfile` alone, logged `restore requested`)
+    and the saved front host is put in front at once, showing its
+    placeholder until its server answers; the Connections window opens
+    only when there is nothing to restore, no host was in front, or the
+    front host fails (X-20). A restored connection is a manual connect
+    in every other way: one that fails parks as `failed` with its pill
+    in place and is not retried. A saved connection whose profile is
+    gone is skipped with a log line. Not restored: a connection the user
+    disconnected (it left the state then), and the Settings, Connections
+    and Log windows. A state that crashes the app when restored is given
+    up on: `unsettled` in the file counts the launches in a row that
+    restored it and did not live 15 s or quit cleanly, and at 2 the next
+    launch starts with no connection, says so in the HUD and the log,
+    and starts a new state. Dev mode neither reads nor writes the file.
+
 (Add to this list; do not silently differ.)
 
 ## Open items
@@ -483,4 +515,5 @@ Integration and release:
 | Phase 4: fork pass (config from a string, link rule, OSC 8 at a cell, Alt+click, kitty query) | ✅ 2026-11-07 (fork `src/apprt/embedded/webmux.zig`, `src/config/webmux.zig`; 3 new live tests) | `gtk/ghostty/WEBMUX.md` › macOS: GhosttyKit, `mac/Sources/WebmuxTerminal/Terminal/TerminalPaneView.swift` |
 | Port of the GTK work of 2026-11-10…20 | ✅ 2026-11-23: `notification` event through the seam (fork: `embedded.zig` trampoline, `ghostty.h`), Notification Center + click → pane (`DesktopNotifications`, `AppDelegate.revealPane`), `ClickedLink` (an `open-url` that repeats a click is dropped), render pause out of view (fork: `ghostty_surface_webmux_render_paused`), upload bar per column; `swift test` 359 green; dev smoke over the control socket (one notification for four panes, `notify-click` focuses its pane, `inView` follows the scroll). Not yet seen: a real banner from the bundle | `mac/Sources/webmux/App/DesktopNotifications.swift`, `WebmuxTerminal/Terminal/{TerminalPaneView,TerminalLinks,WebmuxSurfaceView}.swift`, `WebmuxWorkspace/{WorkspaceView,Geometry}.swift`, `WebmuxFiles/FilesColumnView.swift` |
 | Port of the GTK work of 2026-12-01…02 | ✅ 2026-12-09: download list + toolbar button + popover (`DownloadList`, `DownloadsButton`; the files pane reports through `FilesDownloadTracker`, counts bytes and can be cancelled), probe-quiet rule (fork: `ghostty_webmux_activity_since_ms`; `HostActivity`), scroll snap on refit; `swift test` 368 green, 1 skipped; dev smoke over the control socket (a 1.5 GB download: `fraction` rises, cancel leaves no file, a second one saves, the history is back after a restart, `clear` takes the button out of the toolbar; resizes land the scroll on a column's left edge). Not yet seen: the probe-quiet rule on a real slow link | `mac/Sources/WebmuxPanels/{Downloads,DownloadsUI}.swift`, `WebmuxFiles/{FilesPaneView,FilesDownloadTracker}.swift`, `WebmuxHost/HostActivity.swift`, `WebmuxConnection/ConnectionSupervisor.swift`, `WebmuxLayout/Width.swift`, `WebmuxWorkspace/WorkspaceView.swift` |
+| State across runs | ✅ 2026-12-13: `state.json` (connections by profile id, order, front host, zoom), written on change, every 30 s and at quit, restored at launch; crash-loop guard; `swift test` 375 green, 1 skipped; smoke over the control socket with three dev hosts behind a fake ssh (mac/README.md › Smoke): quit and relaunch, and `kill -9` and relaunch, bring back the same pills in order with the same host in front, its panes and zoom; a renamed profile is followed, a deleted one skipped, a front host that is down ends in the Connections window; two kills before settling and the third launch does not restore. Not yet seen: a restore against real hosts over real ssh | `mac/Sources/webmux/App/{AppState,AppDelegate,HostHub}.swift`, `WebmuxConnection/ConnectionEngine.swift` |
 | Phase 4: PARITY audit on a real host | dropped 2026-11-07 (user: good enough; tweaks come from daily use) | — |

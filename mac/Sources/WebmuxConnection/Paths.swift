@@ -3,6 +3,8 @@
 // never touch the real one.
 //
 //   <root>/config.json          profiles, lastProfile, settings (no passwords)
+//   <root>/state.json           the app's state across runs: which connections were
+//                               live, in what order, which was in front (the app's)
 //   <root>/run/                 0700: tunnel sockets (<slug>.sock) and askpass.sh
 //   <root>/logs/webmux.log      the connection log's file sink (+ .1)
 //   <root>/layout/<slug>.json   per-host state (the layout package's)
@@ -31,6 +33,7 @@ public struct Paths: Sendable, Equatable {
     }
 
     public var configFile: String { Util.join(root, "config.json") }
+    public var stateFile: String { Util.join(root, "state.json") }
     public var runDir: String { Util.join(root, "run") }
     public var logsDir: String { Util.join(root, "logs") }
     public var layoutDir: String { Util.join(root, "layout") }

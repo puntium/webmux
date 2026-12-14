@@ -90,6 +90,17 @@ final class HostContentView: NSView {
     var paneCount = 0
     /// Whether the workspace reports its session sockets down (degraded, S-12).
     var isOffline = false
+    /// The host's zoom: its workspace's, or with none yet the one its
+    /// workspace will start with (a restored state's; the old workspace's
+    /// when a reconnect replaces it).
+    var zoom: Double {
+        get { workspace?.controller.view.zoom ?? pendingZoom }
+        set {
+            pendingZoom = newValue
+            workspace?.controller.view.zoom = newValue
+        }
+    }
+    private var pendingZoom = 1.0
 
     private let placeholder = NSTextField(labelWithString: "")
 

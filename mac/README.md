@@ -74,6 +74,15 @@ How the app puts the areas together (`Sources/webmux/App`):
   `onChooseLink`/`onStatus` (the `TerminalPaneDelegate` relays) → `LinkChooser`
   / HUD. Settings changes reach every workspace live (min/max cols, fade; the
   fade slider previews through `PanelNotification.fadeChange`).
+- State across runs (contract deviation 38): `AppStateKeeper` (App/AppState.swift)
+  owns `<AppSupport>/state.json`. `AppDelegate.restoreState` reads it at launch,
+  resolves each saved connection to a profile (`AppState.restore(profiles:)`: by
+  id, else by name) and hands the plan to `HostHub.restore`, which connects them
+  in order (`engine.restore`) and shows the saved front host; then the keeper
+  follows `AppDelegate.captureState` (the hub's entries, each by its profile's
+  id, the active one, `HostContentView.zoom`): `HostHub.refresh` →
+  `stateChanged()` → a save 0.5 s later, plus one every 30 s and one in
+  `applicationWillTerminate`. Not in dev mode.
 - Terminal panes: `WebmuxWorkspace.TerminalPane` hosts a
   `WebmuxTerminal.TerminalPaneView` (the surface with the pane behaviours:
   ⌘C/⌘V, links, scrollbar, image paste, fade) and is its delegate; the frame's
@@ -124,8 +133,10 @@ workspace on that host (name and slug `dev`; the layout is saved as
 `WEBMUX_MAC_APP_SUPPORT=<short path>` to keep smokes out of the real one; the
 root must be short enough for socket paths, so `/tmp/wm-mac/<name>`, not a
 deep scratch directory). An empty host gets a first terminal (S-06). Without
-the variable the window shows the landing view and the Connections window
-opens. The bundle takes the same variables: `open --env
+the variable the app connects what `state.json` under that root says was
+live when it last ran, with the same host in front; with nothing to restore
+the window shows the landing view and the Connections window opens. The
+bundle takes the same variables: `open --env
 WEBMUX_MAC_DEV_SOCKET=… --env WEBMUX_MAC_CONTROL=… dist/webmux.app`.
 `WEBMUX_MAC_NOTIFY=record` keeps desktop notifications out of Notification
 Center (they are still listed by `notify-dump`).
@@ -145,7 +156,7 @@ on the remote host), so `GHOSTTY_RESOURCES_DIR` is not set.
 ## Test
 
 ```sh
-cd mac && swift test                       # everything (about 55 s; 368 tests on 2026-12-09, 1 skipped)
+cd mac && swift test                       # everything (about 55 s; 375 tests on 2026-12-13, 1 skipped)
 cd mac && swift test --filter WebmuxTerminalTests   # one bundle
 ```
 
@@ -165,17 +176,18 @@ so `swift test` can run while the dev app is up.
 
 Per bundle: `WebmuxLayoutTests` (128) the layout model against the shared spec
 traces; `WebmuxHostTests` (43) HTTP/WS/SSE over socketpairs and a fake server,
-plus the live host; `WebmuxConnectionTests` (45) profiles, Keychain, ssh
+plus the live host; `WebmuxConnectionTests` (46) profiles, Keychain, ssh
 command, engine, deploy; `WebmuxTerminalTests` (51) the event conversion, the
 config text, both palettes through the real C API, links, image paste, and
 live pane semantics against its own dev host (`term-tests`);
 `WebmuxWorkspaceTests` (28) geometry/animation arithmetic and the live
-workspace against `ws-tests`; `WebmuxFilesTests` (40, the PNG snapshot test
+workspace against `ws-tests`; `WebmuxFilesTests` (41, the PNG snapshot test
 skipped unless `WEBMUX_FILES_SNAPSHOT_DIR` is set) paths, state, markdown,
 zip, transfers and the live pane; `WebmuxPanelsTests` (30) the status
 mapping, profile form, log filter, menu table, HUD timer, URL kinds, the
 download list;
-`webmuxTests` (3) the control command table and the notification record. Everything that needs the whole
+`webmuxTests` (8) the control command table, the notification record and `state.json`
+(its text, the pointers to profiles, when the keeper writes, the crash-loop count). Everything that needs the whole
 app is verified by running it against the dev host through the control socket
 (the smoke below); the contract's rule 5.
 
@@ -250,6 +262,31 @@ and its `FAKE_LOG`, `FAKE_REMOTE_HOME`, `FAKE_STUBS` (a `uname` printing
 probe, the push and the server start run through the fake, and the failure
 (the Linux binary cannot run here) shows in the Connections window's
 `detail`/`diagnostics`. Host `badhost` fails at the probe with ssh's message.
+
+State across runs (deviation 38) needs connections that reach `connected`,
+which the stock fake ssh cannot give the app (its tunnel is a marker file).
+Give each "remote" a dev host and make the tunnel a symlink to its socket:
+`scripts/dev-host.sh run st-a` (and `st-b`, `st-c`; `DEV_HOST_HOME=isolated`);
+a copy of `fake-ssh` whose `-N` branch is `rm -f "$sock"; ln -s
+"/tmp/wm-mac/${host##*@}/http.sock" "$sock"` and then sleeps; a
+`WEBMUX_PAYLOAD_DIR` built as `Fixture.buildPayload` does (the hashes in
+`payload.json` must be real sha256 hex, or deploy says the build has no
+payload); `WEBMUX_MAC_APP_SUPPORT=/tmp/wm-mac/st/as`. Profiles with hosts
+`st-a`… then connect for real. Verified 2026-12-13 that way:
+
+```
+→ three profiles connected, ⌘2, Zoom In, New Terminal, quit
+                             ← state.json: alpha, beta (zoom 1.1), gamma in order, front = beta's id
+→ launch                     ← at once: three pills `connecting`, beta in front, no Connections window,
+                               state.json unsettled 1; 3 s later all connected, beta's 2 panes and zoom 1.1,
+                               the typed text still on screen; lastProfile unchanged; unsettled 0 after 15 s
+→ ⌘1, disconnect gamma, kill -9, launch   ← alpha and beta back, alpha in front
+→ kill -9 twice within 15 s of a launch, launch
+                             ← no connection, Connections window, HUD "connections not restored: …", a new state
+→ quit; rename alpha and delete beta in config.json, stop gamma's host; launch
+                             ← alpha-renamed connected (found by id), beta skipped ("its profile is gone"),
+                               gamma in front `connecting`, then `failed` and the Connections window (X-20)
+```
 
 ### Verified transcript (2026-11-07, integrated)
 
@@ -371,7 +408,8 @@ WebmuxPanels/      Connections / Settings / Log window controllers, StatusHUD, L
                    DownloadList + DownloadsButton (the toolbar's download list)
 webmux/
   App/        main.swift (manual NSApplication), AppDelegate, HostHub, HostWorkspace (a connection's workspace
-              wired to the chrome), FilesPane (+ factory), MainWindowController (+ PaneCommandTarget), MainMenu, PaneCommands
+              wired to the chrome), FilesPane (+ factory), MainWindowController (+ PaneCommandTarget), MainMenu, PaneCommands,
+              AppState (state.json: the state across runs, and its keeper)
   Control/    ControlServer (the socket) and ControlCommands (the main-thread half)
   Support/    AppEnvironment (the env knobs)
 ```
