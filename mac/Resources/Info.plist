@@ -8,6 +8,8 @@
 	<string>webmux</string>
 	<key>CFBundleExecutable</key>
 	<string>webmux</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>me.puntium.webmux.mac</string>
 	<key>CFBundleInfoDictionaryVersion</key>
