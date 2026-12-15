@@ -106,6 +106,11 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
 
         super.init(app, baseConfig: config)
         box.takeUnretainedValue().view = self
+        // The base view and the core both start out focused (upstream's SwiftUI
+        // layer corrects that); here focus follows the first responder only, so
+        // a pane starts without it. Otherwise a pane that never had the keyboard
+        // answers key equivalents and ⌘ key-ups meant for the one that has it.
+        focusDidChange(false)
     }
 
     public required init?(coder: NSCoder) {

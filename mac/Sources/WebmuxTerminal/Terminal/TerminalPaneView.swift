@@ -224,6 +224,9 @@ public class TerminalPaneView: WebmuxSurfaceView {
     // MARK: Keys (T-15, T-16, C-04…C-06)
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // AppKit offers a key equivalent to every view in the window, in view
+        // order, until one takes it: only the pane with the keyboard answers.
+        guard window?.firstResponder === self else { return false }
         guard event.type == .keyDown, focused else { return super.performKeyEquivalent(with: event) }
         let mods = event.modifierFlags.intersection([.shift, .control, .option, .command])
         let key = event.charactersIgnoringModifiers?.lowercased()

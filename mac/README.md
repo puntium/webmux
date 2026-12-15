@@ -156,7 +156,7 @@ on the remote host), so `GHOSTTY_RESOURCES_DIR` is not set.
 ## Test
 
 ```sh
-cd mac && swift test                       # everything (about 55 s; 375 tests on 2026-12-13, 1 skipped)
+cd mac && swift test                       # everything (about 55 s; 376 tests on 2026-12-14, 1 skipped)
 cd mac && swift test --filter WebmuxTerminalTests   # one bundle
 ```
 
@@ -177,7 +177,7 @@ so `swift test` can run while the dev app is up.
 Per bundle: `WebmuxLayoutTests` (128) the layout model against the shared spec
 traces; `WebmuxHostTests` (43) HTTP/WS/SSE over socketpairs and a fake server,
 plus the live host; `WebmuxConnectionTests` (46) profiles, Keychain, ssh
-command, engine, deploy; `WebmuxTerminalTests` (51) the event conversion, the
+command, engine, deploy; `WebmuxTerminalTests` (52) the event conversion, the
 config text, both palettes through the real C API, links, image paste, and
 live pane semantics against its own dev host (`term-tests`);
 `WebmuxWorkspaceTests` (28) geometry/animation arithmetic and the live

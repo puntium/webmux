@@ -288,6 +288,62 @@ final class LiveTerminalTests: XCTestCase {
         XCTAssertTrue(pb.string(forType: .string)?.contains("paste-42") ?? false)
     }
 
+    /// ⌘C and ⌘V reach the pane with the keyboard. AppKit offers a key
+    /// equivalent to every view in the window, so a pane that never had the
+    /// keyboard sees it too, and must leave it alone.
+    func testCopyAndPasteKeysGoToTheFirstResponderAmongPanes() throws {
+        guard let pane, let window, let content = window.contentView, let app = Self.ghostty?.app else { return }
+        // Two more panes that never become first responder, one on each side
+        // of the focused pane in the view order.
+        var others: [(pane: TerminalPaneView, session: String)] = []
+        defer {
+            for o in others {
+                o.pane.removeFromSuperview()
+                TermTestHost.deleteSession(socket, id: o.session)
+            }
+        }
+        for position in [NSWindow.OrderingMode.below, .above] {
+            let session = try TermTestHost.createSession(socket)
+            let other = TerminalPaneView(app: app, socketPath: socket, sessionId: session)
+            other.frame = content.bounds
+            content.addSubview(other, positioned: position, relativeTo: pane)
+            others.append((other, session))
+        }
+        for o in others {
+            try waitUntil("other pane's prompt", timeout: 10) { o.pane.visibleText().contains("$") }
+        }
+        XCTAssertTrue(window.firstResponder === pane)
+
+        let pb = NSPasteboard.general
+        let saved = pb.string(forType: .string)
+        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+
+        func chord(_ ch: Character) throws -> NSEvent {
+            let code = try XCTUnwrap(Self.keyCodes[ch])
+            return try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: String(ch), charactersIgnoringModifiers: String(ch), isARepeat: false, keyCode: code))
+        }
+
+        // ⌘V lands in the focused pane and in no other.
+        pb.clearContents()
+        pb.setString("echo both-$((6*7))\n", forType: .string)
+        XCTAssertTrue(window.performKeyEquivalent(with: try chord("v")))
+        try waitUntil("pasted into the focused pane", timeout: 5) { pane.visibleText().contains("both-42") }
+        pump(0.3)
+        for o in others { XCTAssertFalse(o.pane.visibleText().contains("both-42")) }
+
+        // ⌘C copies the focused pane's selection.
+        _ = pane.surfaceModel?.perform(action: "select_all")
+        pump(0.1)
+        pb.clearContents()
+        pb.setString("untouched", forType: .string)
+        XCTAssertTrue(window.performKeyEquivalent(with: try chord("c")))
+        XCTAssertTrue(pb.string(forType: .string)?.contains("both-42") ?? false,
+                      "⌘C did not copy the focused pane's selection: \(pb.string(forType: .string) ?? "nil")")
+    }
+
     func testOSC52WriteSetsTheClipboardAndAStatus() throws {
         guard let pane else { return }
         let pb = NSPasteboard.general
