@@ -130,6 +130,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         markActive(nil)
     }
 
+    /// Give a host's content the size it will be shown at. A host that is not
+    /// in front is in no window, so nothing else sizes it, and its terminals
+    /// take their size (and give it to the host's ptys) as soon as they attach.
+    func sizeForContent(_ view: HostContentView) {
+        guard view.superview == nil else { return }
+        view.frame = container.bounds
+    }
+
     /// Bring a host's content to the front (W-02: exactly one content view).
     func showHost(_ view: HostContentView) {
         guard frontView !== view else { return }

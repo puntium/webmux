@@ -717,9 +717,12 @@ public final class WorkspaceView: NSView {
     }
 
     /// Recompute the geometry from the layout and the strip's size, and give
-    /// every pane and divider its final box.
+    /// every pane and divider its final box. Nothing while the view has no
+    /// size: boxes 0 wide would reach the terminals, and through them the
+    /// host's ptys (which it clamps to 2×2). The first real size lays it out.
     private func relayout() {
         let w = Double(bounds.width), h = Double(bounds.height)
+        guard w > 0, h > 0 else { return }
         let g = WorkspaceGeometry(layout: model, width: w, height: h, cellPx: ruleCellPx, settings: widthSettings)
         geometry = g
         for slot in g.panes {

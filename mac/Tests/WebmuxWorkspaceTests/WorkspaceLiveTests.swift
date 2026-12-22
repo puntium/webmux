@@ -125,6 +125,70 @@ final class WorkspaceLiveTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === pane?.surface)
     }
 
+    // MARK: A host that is not in front (its view is in no window)
+
+    /// The grid the host has for a session, once it holds still: the size a
+    /// program in it sees.
+    private func settledGrid(_ id: String) async throws -> [Int64] {
+        var last: [Int64] = []
+        var same = 0
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(50))
+            guard let s = try await api.sessions.list().first(where: { $0.id == id }) else { continue }
+            let now = [s.cols, s.rows]
+            same = now == last ? same + 1 : 0
+            last = now
+            if same >= 10 { break }
+        }
+        return last
+    }
+
+    /// Restored at launch behind another host: its terminals attach at the
+    /// size they will have in front, so showing it later resizes nothing.
+    func testAHostBehindAttachesAtTheSizeItWillBeShownAt() async throws {
+        let a = try await api.sessions.create(cols: 80, rows: 24)
+        let conn = WorkspaceConnection(socketPath: api.client.socketPath, name: "ws-tests", slug: "ws-tests")
+        controller = WorkspaceController(connection: conn, ghostty: Self.ghostty!, layoutURL: layoutURL)
+        controller.view.frame = window.contentLayoutRect
+        controller.setFront(false)
+        await controller.attach()
+        let pane = controller.view.pane(for: a) as? TerminalPane
+        try await waitUntil("link up") { pane?.isLinkUp == true }
+        let behind = try await settledGrid(a)
+
+        window.contentView = controller.view
+        controller.setFront(true)
+        controller.view.layoutSubtreeIfNeeded()
+        let shown = try await settledGrid(a)
+        XCTAssertGreaterThan(shown[0], 80, "one column fills the 1920 pt window")
+        XCTAssertEqual(behind, shown)
+    }
+
+    /// A view with no size yet lays nothing out: the panes must not be
+    /// squeezed to nothing, which the host would pass on as a 2×2 terminal.
+    func testAViewWithNoSizeDoesNotSqueezeItsTerminals() async throws {
+        let a = try await api.sessions.create(cols: 80, rows: 24)
+        let conn = WorkspaceConnection(socketPath: api.client.socketPath, name: "ws-tests", slug: "ws-tests")
+        controller = WorkspaceController(connection: conn, ghostty: Self.ghostty!, layoutURL: layoutURL)
+        controller.view.frame = .zero
+        controller.setFront(false)
+        await controller.attach()
+        let pane = controller.view.pane(for: a) as? TerminalPane
+        try await waitUntil("link up") { pane?.isLinkUp == true }
+        let grid = try await settledGrid(a)
+        XCTAssertGreaterThan(grid[0], 20)
+        XCTAssertGreaterThan(grid[1], 5)
+        XCTAssertNil(controller.view.geometry)
+        // Once it has a size it is laid out as any other.
+        window.contentView = controller.view
+        controller.setFront(true)
+        controller.view.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(controller.view.geometry)
+        XCTAssertEqual(controller.view.paneInfos().first?.box.w, controller.view.geometry?.strip.widths.max)
+        let laidOut = try await settledGrid(a)
+        XCTAssertGreaterThan(laidOut[0], 80)
+    }
+
     /// S-06: an empty host gets one terminal.
     func testEmptyHostOpensAFirstTerminal() async throws {
         controller = makeController()

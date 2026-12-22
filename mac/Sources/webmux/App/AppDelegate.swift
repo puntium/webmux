@@ -424,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.workspace = ws
         view.zoom = zoom
         workspaces.append(ws)
+        mainWindow?.sizeForContent(view)
         ws.start()
         refreshHosts()
         if mainWindow?.frontView === view {
