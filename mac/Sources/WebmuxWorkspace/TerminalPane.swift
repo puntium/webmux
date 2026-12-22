@@ -84,6 +84,10 @@ public final class TerminalPane: NSObject, WorkspacePane, TerminalPaneDelegate {
     /// False while the pane is scrolled out of view (the renderer is paused).
     public var isInView: Bool { surface.isInView }
 
+    public func hostIsReachable() {
+        surface.reconnectNow()
+    }
+
     public func holdResize(_ hold: Bool) {
         container.holdResize = hold
     }

@@ -11,6 +11,13 @@ enum Util {
         return Int64(ts.tv_sec) * 1000 + Int64(ts.tv_nsec) / 1_000_000
     }
 
+    /// How long the machine has slept since boot, in milliseconds
+    /// (CLOCK_MONOTONIC counts sleep on Darwin, CLOCK_UPTIME_RAW does not).
+    /// Only differences mean anything.
+    static func asleepMs() -> Int64 {
+        monoMs() - Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000)
+    }
+
     /// Wall-clock milliseconds since the Unix epoch.
     static func wallMs() -> Int64 {
         var tv = timeval()

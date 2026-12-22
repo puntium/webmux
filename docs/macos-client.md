@@ -469,6 +469,26 @@ Panels and app (`Sources/WebmuxPanels`, `Sources/webmux/App`):
     restored it and did not live 15 s or quit cleanly, and at 2 the next
     launch starts with no connection, says so in the HUD and the log,
     and starts a new state. Dev mode neither reads nor writes the file.
+39. Connections act at once on what the Mac knows (user's direction of
+    2026-12-21; the Electron and GTK clients only kill live tunnels on
+    resume). Waking from sleep, and the network coming back or becoming
+    another one (`NetworkWatcher`, an `NWPathMonitor` whose reports must
+    stand for 0.3 s; a change is another interface order or gateway),
+    end a pending retry's wait and start the backoff over. A deploy step
+    begun before a sleep, or running when a lost network comes back, is
+    killed and the attempt starts over; it does not count as a failure. A
+    live tunnel is still replaced on resume; on a network change it is
+    probed at once, then at the retry interval, and only data that arrived
+    after the change counts for deviation 35, so a dead one goes after
+    three quick misses and one that survived is kept. Without any network
+    the retries go on, 60 s apart (`ConnectionTiming.retryOfflineMs`): a
+    host can be reachable without a default route. When a new tunnel is up
+    (`HostHub.reconcile`, by the pid of its ssh) the host's terminals and a
+    pending session list retry at once instead of waiting out their own
+    backoff of up to 10 s (`WorkspaceController.hostIsReachable`,
+    `ghostty_surface_webmux_reconnect`). Unchanged: a connection that never
+    connected is not retried (X-20), and every attempt deploys before it
+    tunnels (X-21).
 
 (Add to this list; do not silently differ.)
 

@@ -74,6 +74,9 @@ public protocol WorkspacePane: AnyObject {
     /// (unlike `setShown(false)`, which releases them), so it is current again
     /// one frame after it comes back.
     func setInView(_ inView: Bool)
+    /// The host can be reached again after an outage: retry now whatever the
+    /// pane is waiting to retry.
+    func hostIsReachable()
     /// The container is moving the pane to a new size (`true`) and has
     /// arrived (`false`). The view is given its final size when the move
     /// starts; a pane for which a new size is expensive (a terminal) keeps
@@ -105,6 +108,7 @@ public protocol WorkspacePane: AnyObject {
 public extension WorkspacePane {
     func setShown(_ shown: Bool) {}
     func setInView(_ inView: Bool) {}
+    func hostIsReachable() {}
     func holdResize(_ hold: Bool) {}
     func setFocused(_ focused: Bool, fadeStrength: Double) {}
     func setFontScale(_ scale: Double) {}

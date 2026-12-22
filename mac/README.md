@@ -159,7 +159,7 @@ on the remote host), so `GHOSTTY_RESOURCES_DIR` is not set.
 ## Test
 
 ```sh
-cd mac && swift test                       # everything (about 55 s; 376 tests on 2026-12-14, 1 skipped)
+cd mac && swift test                       # everything (about 70 s; 398 tests on 2026-12-21, 1 skipped)
 cd mac && swift test --filter WebmuxTerminalTests   # one bundle
 ```
 
@@ -179,11 +179,11 @@ so `swift test` can run while the dev app is up.
 
 Per bundle: `WebmuxLayoutTests` (128) the layout model against the shared spec
 traces; `WebmuxHostTests` (43) HTTP/WS/SSE over socketpairs and a fake server,
-plus the live host; `WebmuxConnectionTests` (46) profiles, Keychain, ssh
-command, engine, deploy; `WebmuxTerminalTests` (53) the event conversion, the
+plus the live host; `WebmuxConnectionTests` (57) profiles, Keychain, ssh
+command, engine, deploy, what counts as a network change; `WebmuxTerminalTests` (53) the event conversion, the
 config text, both palettes through the real C API, links, image paste, and
 live pane semantics against its own dev host (`term-tests`);
-`WebmuxWorkspaceTests` (28) geometry/animation arithmetic and the live
+`WebmuxWorkspaceTests` (31) geometry/animation arithmetic and the live
 workspace against `ws-tests`; `WebmuxFilesTests` (41, the PNG snapshot test
 skipped unless `WEBMUX_FILES_SNAPSHOT_DIR` is set) paths, state, markdown,
 zip, transfers and the live pane; `WebmuxPanelsTests` (30) the status
@@ -276,8 +276,11 @@ a copy of `fake-ssh` whose `-N` branch is `rm -f "$sock"; ln -s
 "/tmp/wm-mac/${host##*@}/http.sock" "$sock"` and then sleeps; a
 `WEBMUX_PAYLOAD_DIR` built as `Fixture.buildPayload` does (the hashes in
 `payload.json` must be real sha256 hex, or deploy says the build has no
-payload); `WEBMUX_MAC_APP_SUPPORT=/tmp/wm-mac/st/as`. Profiles with hosts
-`st-a`… then connect for real. Verified 2026-12-13 that way:
+payload), and a `FAKE_REMOTE_HOME` per host, or their pushes collide; `WEBMUX_MAC_APP_SUPPORT=/tmp/wm-mac/st/as`. Profiles with hosts
+`st-a`… then connect for real. To cut the link as well (deviation 39),
+make the `-N` branch `exec` a small relay from `$sock` to the host's socket
+instead: open terminals do not notice a removed symlink. Verified 2026-12-13
+that way:
 
 ```
 → three profiles connected, ⌘2, Zoom In, New Terminal, quit

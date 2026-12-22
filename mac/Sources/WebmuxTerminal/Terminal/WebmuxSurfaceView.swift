@@ -194,6 +194,12 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
         ghostty_surface_webmux_render_paused(surface, true)
     }
 
+    /// The host can be reached again: if this session's socket is down it
+    /// connects now instead of waiting out its backoff (up to 10 s).
+    public func reconnectNow() {
+        if let surface { ghostty_surface_webmux_reconnect(surface) }
+    }
+
     // MARK: Side-channel frames
 
     /// Queue a `paste-image` frame (the host saves the image and answers with a

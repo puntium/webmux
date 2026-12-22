@@ -269,6 +269,152 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(f.sawState(.retry))
     }
 
+    // MARK: Reconnecting at once (deviation 39)
+
+    /// A connected `box` whose link drops, waiting out a retry far longer
+    /// than any test: only a nudge can bring it back in time.
+    private func startWaitingToRetry() throws -> ConnectionEngine {
+        f.timing.retryMinMs = 60_000
+        f.timing.retryMaxMs = 60_000
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitState("box", .connected, 8000)
+        try f.writeFile("remote/drop-tunnel", "")
+        f.waitState("box", .retry, 3000)
+        f.expectLog("[box] interrupted — retry in 60s")
+        return e
+    }
+
+    func testResumeCutsAPendingRetryShort() throws {
+        let e = try startWaitingToRetry()
+        e.notifyResume()
+        f.waitLog("[box] retrying now (resumed from sleep)", 1000)
+        f.waitState("box", .connected, 8000)
+    }
+
+    func testTheNetworkComingBackCutsAPendingRetryShort() throws {
+        let e = try startWaitingToRetry()
+        e.networkChanged(.lost)
+        sleepMs(150)
+        XCTAssertEqual(f.stateOf("box"), .retry, "losing the network is no reason to try")
+        e.networkChanged(.available)
+        f.waitLog("[box] retrying now (the network is back)", 1000)
+        f.waitState("box", .connected, 8000)
+    }
+
+    func testANetworkChangeCutsAPendingRetryShort() throws {
+        let e = try startWaitingToRetry()
+        e.networkChanged(.changed)
+        f.waitLog("[box] retrying now (the network changed)", 1000)
+        f.waitState("box", .connected, 8000)
+    }
+
+    /// With no network the retries go on (a host can be reachable without a
+    /// default route) but far apart.
+    func testRetriesAreFarApartWithoutANetwork() throws {
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitState("box", .connected, 8000)
+        e.networkChanged(.lost)
+        try f.writeFile("remote/drop-tunnel", "")
+        f.waitLog("[box] interrupted — retry in 2.5s", 3000)
+        f.waitState("box", .connected, 8000)
+        e.networkChanged(.available)
+        try f.writeFile("remote/drop-tunnel", "")
+        f.waitLog("[box] interrupted — retry in 0.3s", 3000)
+    }
+
+    /// An ssh that was logging in when the lid closed is as dead as a tunnel.
+    func testResumeRestartsAnAttemptFromBeforeTheSleep() throws {
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        try f.writeFile("remote/slow", "") // each step takes 30 s
+        XCTAssertNil(e.connect("box"))
+        f.waitLog("[box] deploy step: ssh pid=", 3000)
+        // Awake all along: this attempt is as good as a new one.
+        e.notifyResume()
+        sleepMs(300)
+        XCTAssertFalse(f.logHas("deploy step killed"))
+        // Slept meanwhile.
+        f.removeFile("remote/slow")
+        f.asleepMs += 60_000
+        e.notifyResume()
+        f.waitLog("[box] deploy step killed (resumed from sleep)", 2000)
+        f.waitState("box", .connected, 8000)
+        XCTAssertFalse(f.sawState(.failed))
+    }
+
+    func testAnAttemptMadeWithoutANetworkRestartsWhenItIsBack() throws {
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        e.networkChanged(.lost)
+        try f.writeFile("remote/slow", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitLog("[box] deploy step: ssh pid=", 3000)
+        e.networkChanged(.changed) // still up, only different: ssh may well get through
+        sleepMs(300)
+        XCTAssertFalse(f.logHas("deploy step killed"))
+        f.removeFile("remote/slow")
+        e.networkChanged(.available)
+        f.waitLog("[box] deploy step killed (the network is back)", 2000)
+        f.waitState("box", .connected, 8000)
+    }
+
+    /// A tunnel over the old network is found dead by quick probes, and data
+    /// from before the change does not keep it alive.
+    func testANetworkChangeProbesTheTunnelAtOnce() throws {
+        f.timing.probeIntervalMs = 60_000
+        f.timing.probeQuietMs = 60_000
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitState("box", .connected, 8000)
+        let pid = e.status("box")?.tunnelPID
+
+        // The tunnel survived: one probe, nothing else.
+        let probes = f.probeCount
+        e.networkChanged(.changed)
+        f.waitFor(1000) { self.f.probeCount > probes }
+        sleepMs(200)
+        XCTAssertEqual(f.probeCount, probes + 1)
+        XCTAssertEqual(e.status("box")?.tunnelPID, pid)
+
+        // It did not; the last data came well before the change.
+        f.quietMs = 5000
+        try f.writeFile("remote/server-dead", "")
+        e.networkChanged(.changed)
+        f.waitLog("[box] probe: server unreachable through the tunnel — reconnecting misses=3", 2000)
+        f.removeFile("remote/server-dead")
+        f.waitState("box", .connected, 8000)
+        XCTAssertNotEqual(e.status("box")?.tunnelPID, pid)
+    }
+
+    /// The slow-link rule (deviation 35) holds after a change too: data that
+    /// came since then proves the tunnel alive.
+    func testDataAfterANetworkChangeKeepsTheTunnel() throws {
+        f.timing.probeIntervalMs = 60_000
+        f.timing.probeQuietMs = 60_000
+        _ = try f.buildPayload("v1")
+        let e = try f.start()
+        f.addProfile("box", "me@box", "")
+        XCTAssertNil(e.connect("box"))
+        f.waitState("box", .connected, 8000)
+        let pid = e.status("box")?.tunnelPID
+        f.quietMs = 0
+        try f.writeFile("remote/server-dead", "")
+        e.networkChanged(.changed)
+        f.waitLog("keeping the tunnel misses=3", 2000)
+        XCTAssertEqual(e.status("box")?.tunnelPID, pid)
+        XCTAssertEqual(f.stateOf("box"), .connected)
+    }
+
     func testDisconnectDuringDeployConnectedRetryAndFailed() throws {
         _ = try f.buildPayload("v1")
         let e = try f.start()

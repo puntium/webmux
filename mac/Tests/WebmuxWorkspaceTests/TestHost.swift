@@ -83,6 +83,24 @@ enum TestHost {
         return sock
     }
 
+    /// Stop only the server, as a lost link looks to the client: the pty host
+    /// and its sessions live on. `startServer` brings it back.
+    static func stopServer() throws {
+        let text = try String(contentsOfFile: "\(dir)/serve.pid", encoding: .utf8)
+        guard let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else {
+            throw NSError(domain: "TestHost", code: 3, userInfo: [NSLocalizedDescriptionKey: "no server pid"])
+        }
+        kill(pid, SIGTERM)
+        for _ in 0..<100 where kill(pid, 0) == 0 { Thread.sleep(forTimeInterval: 0.02) }
+    }
+
+    static func startServer() throws {
+        let r = try run(["run", name])
+        guard r.status == 0 else {
+            throw NSError(domain: "TestHost", code: 1, userInfo: [NSLocalizedDescriptionKey: "dev-host.sh run failed (\(r.status)): \(r.stderr)"])
+        }
+    }
+
     /// Shut the instance down (server and pty-host daemon).
     static func stop() {
         lock.lock()

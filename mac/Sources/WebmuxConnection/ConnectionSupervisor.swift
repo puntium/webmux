@@ -112,6 +112,7 @@ final class ConnectionSupervisor: @unchecked Sendable {
     private var cmdConnect: String?
     private var cmdDisconnect: String?
     private var cmdResume = false
+    private var cmdNetwork: NetworkChange?
     private var cmdQuit = false
     private var finished = false
     private var state: ConnectionState = .connecting
@@ -133,6 +134,10 @@ final class ConnectionSupervisor: @unchecked Sendable {
     private var retryDelayMs = 0
     private var lastStep = ""
     private var disconnecting = false
+    /// `engine.asleepMs()` when the current attempt began.
+    private var attemptAsleepMs: Int64 = 0
+    /// The current attempt was killed to be started over (`staleReason`).
+    private var restartAttempt = false
 
     init(engine: ConnectionEngine, profile: Profile) {
         self.engine = engine
@@ -194,6 +199,17 @@ final class ConnectionSupervisor: @unchecked Sendable {
 
     func requestResume() {
         lock.withLock { cmdResume = true }
+        wake.wake()
+    }
+
+    func requestNetwork(_ change: NetworkChange) {
+        lock.withLock {
+            switch change {
+            case .lost: cmdNetwork = nil
+            case .available: cmdNetwork = .available
+            case .changed: if cmdNetwork == nil { cmdNetwork = .changed }
+            }
+        }
         wake.wake()
     }
 
@@ -270,11 +286,13 @@ final class ConnectionSupervisor: @unchecked Sendable {
         case none
         case connect(String)
         case exit(String)
-        case resume
+        /// Something that makes an attempt worth making now (its reason).
+        case nudge(String)
     }
 
-    /// Take the most important pending command. Drains the wake pipe.
-    private func takeCommand(acceptResume: Bool) -> Cmd {
+    /// Take the most important pending command. Drains the wake pipe. A
+    /// nudge is dropped where it means nothing (`acceptNudge` false).
+    private func takeCommand(acceptNudge: Bool) -> Cmd {
         wake.drain()
         return lock.withLock {
             if cmdQuit { return .exit("quit") }
@@ -283,10 +301,12 @@ final class ConnectionSupervisor: @unchecked Sendable {
                 cmdConnect = nil
                 return .connect(w)
             }
-            if cmdResume {
-                cmdResume = false
-                if acceptResume { return .resume }
-            }
+            let resume = cmdResume, network = cmdNetwork
+            cmdResume = false
+            cmdNetwork = nil
+            guard acceptNudge else { return .none }
+            if resume { return .nudge(ConnectionSupervisor.resumeReason) }
+            if let network { return .nudge(ConnectionSupervisor.reason(network)) }
             return .none
         }
     }
@@ -307,6 +327,33 @@ final class ConnectionSupervisor: @unchecked Sendable {
             cmdResume = false
             return r
         }
+    }
+
+    private func takeNetwork() -> NetworkChange? {
+        lock.withLock {
+            let c = cmdNetwork
+            cmdNetwork = nil
+            return c
+        }
+    }
+
+    private static let resumeReason = "resumed from sleep"
+    private static func reason(_ c: NetworkChange) -> String {
+        switch c {
+        case .lost: return "the network is gone"
+        case .available: return "the network is back"
+        case .changed: return "the network changed"
+        }
+    }
+
+    /// Why the attempt in progress cannot succeed any more and should start
+    /// over: its ssh is from before a sleep, or was started without a network
+    /// and there is one now. Consumes the pending nudges.
+    private func staleReason() -> String? {
+        let resume = takeResume(), network = takeNetwork()
+        if resume, engine.asleepMs() - attemptAsleepMs >= 1000 { return ConnectionSupervisor.resumeReason }
+        if network == .available { return ConnectionSupervisor.reason(.available) }
+        return nil
     }
 
     private var timing: ConnectionTiming { engine.timing }
@@ -365,23 +412,23 @@ final class ConnectionSupervisor: @unchecked Sendable {
 
     private func waitCommand() -> Next {
         while true {
-            switch takeCommand(acceptResume: false) {
+            switch takeCommand(acceptNudge: false) {
             case .connect(let why): return .cycle(why)
             case .exit:
                 disconnecting = true
                 return .exit
-            case .none, .resume: wake.wait(timeoutMs: -1)
+            case .none, .nudge: wake.wait(timeoutMs: -1)
             }
         }
     }
 
     private func commandNext() -> Next {
-        switch takeCommand(acceptResume: false) {
+        switch takeCommand(acceptNudge: false) {
         case .connect(let why): return .cycle(why)
         case .exit:
             disconnecting = true
             return .exit
-        case .none, .resume: return .wait
+        case .none, .nudge: return .wait
         }
     }
 
@@ -427,17 +474,19 @@ final class ConnectionSupervisor: @unchecked Sendable {
         return .wait
     }
 
-    /// main.js scheduleRetry + the retry timer firing.
+    /// main.js scheduleRetry + the retry timer firing. Waking up or a change
+    /// of network ends the wait (deviation 39): the reason for the backoff is
+    /// probably gone, so it starts over too.
     private func scheduleRetry(_ exit: ExitStatus?) -> Next {
         let t = timing
         retryDelayMs = min(max(retryDelayMs * 2, t.retryMinMs), t.retryMaxMs)
-        let delay = retryDelayMs
+        let delay = engine.offline ? max(retryDelayMs, t.retryOfflineMs) : retryDelayMs
         log(.warn, "interrupted — retry in \(ConnectionSupervisor.fmtSeconds(delay))s", exit.map { [LogField("exitCode", $0.logExitCode)] } ?? [])
         let deadline = Util.monoMs() + Int64(delay)
         setStatus(StatusUpdate(state: .retry, msg: failureMsg(exit), step: .waitingRetry,
                                retryDelaySeconds: (delay + 500) / 1000, retryDeadlineMs: deadline))
         while true {
-            switch takeCommand(acceptResume: false) {
+            switch takeCommand(acceptNudge: true) {
             case .connect(let why):
                 log(.info, "pending retry cancelled (\(why))")
                 return .cycle(why)
@@ -445,7 +494,11 @@ final class ConnectionSupervisor: @unchecked Sendable {
                 disconnecting = true
                 log(.info, "pending retry cancelled (\(why))")
                 return .exit
-            case .none, .resume: break
+            case .nudge(let why):
+                retryDelayMs = 0
+                log(.info, "retrying now (\(why))")
+                return .attempt
+            case .none: break
             }
             let left = deadline - Util.monoMs()
             if left <= 0 { break }
@@ -478,6 +531,8 @@ final class ConnectionSupervisor: @unchecked Sendable {
 
     private func attempt(_ pw: inout PasswordState) -> Next {
         clearTail()
+        attemptAsleepMs = engine.asleepMs()
+        restartAttempt = false
         let p = profile
 
         if let why = pw.unavailable {
@@ -534,7 +589,7 @@ final class ConnectionSupervisor: @unchecked Sendable {
         let ms = Util.monoMs() - at.startedMs
         switch outcome {
         case .cancelled:
-            return .command
+            return restartAttempt && stopPending() == nil ? .attempt : .command
         case .failed(let message):
             log(.error, "deploy failed", [LogField("ms", ms), LogField("error", message)])
             pushTail(message)
@@ -652,11 +707,9 @@ final class ConnectionSupervisor: @unchecked Sendable {
 
     private func runnerShouldCancel() -> Bool {
         wake.drain()
-        guard let why = stopPending() else {
-            // resume only concerns live tunnels
-            lock.withLock { cmdResume = false }
-            return false
-        }
+        let stop = stopPending()
+        guard let why = stop ?? staleReason() else { return false }
+        restartAttempt = stop == nil
         let pid = lock.withLock { deployPID }
         log(.info, "deploy step killed (\(why))", [LogField("pid", pid)])
         return true
@@ -755,6 +808,9 @@ final class ConnectionSupervisor: @unchecked Sendable {
         var misses = 0
         var held = false // past the miss limit, kept because data still arrives
         var answered = false
+        /// When the network changed under this tunnel, until a probe or data
+        /// says that it survived.
+        var suspectSince: Int64?
         let started = Util.monoMs()
         var nextProbe = started
         var killed = false
@@ -793,6 +849,19 @@ final class ConnectionSupervisor: @unchecked Sendable {
                     retryDelayMs = 0
                     killed = true
                     p.signal(SIGTERM)
+                }
+                if let change = takeNetwork(), !killed {
+                    if answered {
+                        // The tunnel may or may not have survived it: ask now.
+                        log(.debug, "probing: \(ConnectionSupervisor.reason(change))")
+                        suspectSince = Util.monoMs()
+                        nextProbe = 0
+                    } else if change == .available, lock.withLock({ hadConnection }) {
+                        log(.info, "killing a tunnel begun without a network", [LogField("pid", p.pid)])
+                        retryDelayMs = 0
+                        killed = true
+                        p.signal(SIGTERM)
+                    }
                 }
             }
 
@@ -836,6 +905,7 @@ final class ConnectionSupervisor: @unchecked Sendable {
                     }
                     misses = 0
                     held = false
+                    suspectSince = nil
                     onServerUp()
                     nextProbe = after + Int64(t.probeIntervalMs)
                 } else {
@@ -856,15 +926,19 @@ final class ConnectionSupervisor: @unchecked Sendable {
                         // Dead means no answers *and* nothing arriving: a
                         // slow link whose sessions still receive output is
                         // worth more than a fresh tunnel over the same link.
+                        // After a change of network only what came since
+                        // counts, and the next probe does not wait.
                         let quiet = engine.activity?(local)
+                        let quietLimit = suspectSince.map { min(Int(after - $0), t.probeQuietMs) } ?? t.probeQuietMs
                         if misses < t.probeMisses {
-                            nextProbe = after + Int64(t.probeIntervalMs)
-                        } else if let quiet, quiet < t.probeQuietMs {
+                            nextProbe = after + Int64(suspectSince == nil ? t.probeIntervalMs : t.probeRetryMs)
+                        } else if let quiet, quiet < quietLimit {
                             if !held {
                                 log(.warn, "probe: no answer, but data is still arriving — keeping the tunnel",
                                     [LogField("misses", misses), LogField("lastDataMs", quiet)])
                             }
                             held = true
+                            suspectSince = nil
                             nextProbe = after + Int64(t.probeIntervalMs)
                         } else {
                             giveUp(p, misses: misses, started: started, why: "server unreachable through the tunnel — reconnecting")

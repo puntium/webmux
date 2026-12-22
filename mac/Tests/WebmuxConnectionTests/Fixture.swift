@@ -56,6 +56,14 @@ final class Fixture: @unchecked Sendable {
         get { lock.withLock { _quietMs } }
         set { lock.withLock { _quietMs = newValue } }
     }
+    /// How long the "Mac" has slept in total; a test adds to it.
+    private var _asleepMs: Int64 = 0
+    var asleepMs: Int64 {
+        get { lock.withLock { _asleepMs } }
+        set { lock.withLock { _asleepMs = newValue } }
+    }
+    /// Set before `start()` to change it.
+    var timing = Fixture.timing()
 
     init() throws {
         root = "/tmp/wm-ct-\(Util.randomHex(bytes: 4))"
@@ -151,6 +159,7 @@ final class Fixture: @unchecked Sendable {
         t.probeFirstAnswerMs = 1200
         t.retryMinMs = 300
         t.retryMaxMs = 1200
+        t.retryOfflineMs = 2500
         t.restartTimeoutMs = 5000
         t.killGraceMs = 1000
         t.lanProbeTimeoutMs = 100
@@ -175,7 +184,8 @@ final class Fixture: @unchecked Sendable {
         o.passwordStore = passwords
         o.passwordStoreName = "memory"
         o.localNetwork = lan
-        o.timing = Fixture.timing()
+        o.timing = timing
+        o.asleepMs = { [self] in self.asleepMs }
         o.version = "test"
         o.electronConfigCandidates = electronCandidates
         o.onEvent = { [self] ev in self.onEvent(ev) }

@@ -46,6 +46,10 @@ public struct ConnectionTiming: Sendable, Equatable {
     /// auto-retry backoff: doubles from min to max (scheduleRetry)
     public var retryMinMs: Int = 1000
     public var retryMaxMs: Int = 15000
+    /// between retries while the Mac has no network (not in main.js;
+    /// deviation 39). Not never: a host can be reachable without a default
+    /// route. The network coming back retries at once.
+    public var retryOfflineMs: Int = 60000
     /// Restart Sessions' ssh is killed after this long
     public var restartTimeoutMs: Int = 30000
     /// SIGTERM → SIGKILL grace when killing an ssh child

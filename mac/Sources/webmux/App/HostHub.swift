@@ -27,6 +27,8 @@ final class HostHub {
         var name: String
         var status: ConnectionStatus
         var reveal = false
+        /// The tunnel the workspace was last told about (its ssh's pid).
+        var reachedThrough: pid_t?
         let view: HostContentView
         init(status: ConnectionStatus) {
             name = status.name
@@ -102,6 +104,13 @@ final class HostHub {
                 e.view.socketPath = sock
                 e.view.slug = Profile.hostSlug(host: s.host, instance: s.instance)
                 app.hostDidConnect(e.view)
+            }
+            // A new tunnel to a host already on screen: its terminals need
+            // not wait to find out. By pid, not by the state before, which a
+            // quick reconnect can go through between two looks.
+            if s.state == .connected, let pid = s.tunnelPID, pid != e.reachedThrough {
+                if e.reachedThrough != nil { e.view.workspace?.controller.hostIsReachable() }
+                e.reachedThrough = pid
             }
             next.append(e)
         }

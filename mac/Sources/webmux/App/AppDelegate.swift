@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The one `ghostty_app_t` owner.
     private(set) var ghostty: Ghostty.App?
     private(set) var mainWindow: MainWindowController?
+    /// Reports changes of the Mac's network to the engine (deviation 39).
+    private var networkWatcher: NetworkWatcher?
     /// The connection engine (nil only if it failed to start; dev mode runs
     /// one too, deviation 30, so Settings and the log are real there).
     private(set) var engine: ConnectionEngine?
@@ -150,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.engine?.notifyResume() }
         })
+        // Deviation 39: a change of network is acted on at once too.
+        if let engine, devSocketPath == nil {
+            networkWatcher = NetworkWatcher { [weak engine] change in engine?.networkChanged(change) }
+        }
 
         if let path = AppEnvironment.controlPath {
             do {

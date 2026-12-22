@@ -189,6 +189,35 @@ final class WorkspaceLiveTests: XCTestCase {
         XCTAssertGreaterThan(laidOut[0], 80)
     }
 
+    /// Deviation 39: once the shell says that the host can be reached again,
+    /// the terminals and the session list retry at once, not when their own
+    /// backoff (seconds by then) runs out.
+    func testTerminalsAndTheSessionListRetryAtOnceWhenTheHostIsBack() async throws {
+        let a = try await api.sessions.create(cols: 80, rows: 24)
+        controller = makeController()
+        await controller.attach()
+        let pane = controller.view.pane(for: a) as? TerminalPane
+        try await waitUntil("link up") { pane?.isLinkUp == true }
+
+        try TestHost.stopServer()
+        var serverUp = false
+        defer { if !serverUp { try? TestHost.startServer() } }
+        try await waitUntil("link down") { pane?.isLinkUp == false }
+        await controller.reload() // fails, and is retried like the sockets
+        // Failed again 1 s and 3 s after the drop: the next tries are 4 s away.
+        try await Task.sleep(for: .milliseconds(3400))
+        try TestHost.startServer()
+        serverUp = true
+        let b = try await api.sessions.create(cols: 80, rows: 24)
+        XCTAssertEqual(pane?.isLinkUp, false, "still waiting out its backoff")
+        XCTAssertEqual(controller.layout.allIds, [a])
+
+        controller.hostIsReachable()
+        try await waitUntil("link up again", timeout: 1.5) { pane?.isLinkUp == true }
+        try await waitUntil("the session list", timeout: 1.5) { self.controller.layout.allIds.contains(b) }
+        XCTAssertFalse(controller.isOffline)
+    }
+
     /// S-06: an empty host gets one terminal.
     func testEmptyHostOpensAFirstTerminal() async throws {
         controller = makeController()

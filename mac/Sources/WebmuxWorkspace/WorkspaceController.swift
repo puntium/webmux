@@ -136,6 +136,16 @@ public final class WorkspaceController: NSObject, ObservableObject, WorkspaceVie
         await fetchSessions()
     }
 
+    /// The tunnel is back: every terminal whose socket is down, and a
+    /// session list waiting to be fetched again, try now instead of waiting
+    /// out their own backoff.
+    public func hostIsReachable() {
+        guard !detached else { return }
+        listBackoff = 1
+        if listRetry != nil { Task { await fetchSessions() } }
+        for pane in panes.values { pane.hostIsReachable() }
+    }
+
     /// Fire-and-forget forms for AppKit callers.
     public func attachInBackground() { Task { await attach() } }
 

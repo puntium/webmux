@@ -48,6 +48,9 @@ public struct EngineOptions {
     /// The macOS Local Network handling (X-40, X-41); nil turns it off.
     public var localNetwork: LocalNetworkProber? = DarwinLocalNetworkProber()
     public var timing = ConnectionTiming()
+    /// How long the Mac has slept in total: an ssh started before a sleep is
+    /// told from one started since by the difference (tests replace it).
+    public var asleepMs: @Sendable () -> Int64 = { Util.asleepMs() }
     /// For the "client started" log line.
     public var version: String = ""
     /// First run (deviation 5): with no config.json of ours, import the
@@ -75,6 +78,7 @@ public final class ConnectionEngine: @unchecked Sendable {
     let askpassPath: String
     let prober: HostProber
     let activity: (@Sendable (String) -> Int?)?
+    let asleepMs: @Sendable () -> Int64
     let passwordStore: PasswordStore?
     let localNetwork: LocalNetworkProber?
     /// macOS gates LAN connections behind a per-app grant; the probe and the
@@ -95,6 +99,9 @@ public final class ConnectionEngine: @unchecked Sendable {
     let quitPipe = WakePipe()
     private var _quitting = false
     var quitting: Bool { lock.withLock { _quitting } }
+    private var _offline = false
+    /// The Mac has no network (`networkChanged`).
+    var offline: Bool { lock.withLock { _offline } }
     private var shutDown = false
 
     /// Load config.json, open the log file, write the askpass helper, log
@@ -107,6 +114,7 @@ public final class ConnectionEngine: @unchecked Sendable {
         timing = options.timing
         prober = options.prober
         activity = options.activity
+        asleepMs = options.asleepMs
         passwordStore = options.passwordStore
         localNetwork = options.localNetwork
         onEvent = options.onEvent
@@ -436,6 +444,24 @@ public final class ConnectionEngine: @unchecked Sendable {
         log.info(nil, "system resumed from sleep", [LogField("tunnelsKilled", n)])
         let cs = lock.withLock { conns }
         for c in cs { c.requestResume() }
+    }
+
+    /// The Mac's network went, came back or became another one
+    /// (`NetworkWatcher`; deviation 39). Losing it only spaces the retries
+    /// out. Otherwise a waiting retry runs at once, a live tunnel is probed
+    /// at once, and an attempt begun without a network starts over once there
+    /// is one. Any thread.
+    public func networkChanged(_ change: NetworkChange) {
+        let cs: [ConnectionSupervisor] = lock.withLock {
+            _offline = change == .lost
+            return conns
+        }
+        switch change {
+        case .lost: log.info(nil, "network lost")
+        case .available: log.info(nil, "network available")
+        case .changed: log.info(nil, "network changed")
+        }
+        for c in cs { c.requestNetwork(change) }
     }
 
     /// conns:reorder: new order; unknown names are ignored, missing ones
