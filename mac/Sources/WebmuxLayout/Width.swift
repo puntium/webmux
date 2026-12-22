@@ -14,9 +14,9 @@
 // here except where app.js rounds explicitly (the scroll target).
 //
 // Zoom: the model takes the cell width as given. The caller passes the
-// zoomed cell width (and, if it scales the chrome too, scaled metrics);
-// fewer columns then fit the same viewport, which is what the Electron
-// page's CSS zoom does.
+// cell width at the zoomed font size (and, if it scales the chrome too,
+// scaled metrics); fewer columns then fit the same viewport, which is what
+// the Electron page's CSS zoom does.
 
 import Foundation
 

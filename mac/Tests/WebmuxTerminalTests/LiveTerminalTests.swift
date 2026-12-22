@@ -265,6 +265,37 @@ final class LiveTerminalTests: XCTestCase {
         XCTAssertTrue(pane.visibleText().contains("theme-25"))
     }
 
+    /// View › Zoom (K-31): the font is drawn at the scale, so the cell grows
+    /// and fewer columns fit; the cell is the new one when the setter
+    /// returns (the workspace's width rule reads it right away); a theme
+    /// change keeps the size; 1 is the configured size again.
+    func testFontScaleChangesTheCellAtOnce() throws {
+        let pane = try XCTUnwrap(self.pane)
+        try waitUntil("cell size", timeout: 5) { pane.cellSize.width > 0 }
+        let cell = pane.cellSize
+        let cols = pane.grid.cols
+        pane.fontScale = 2
+        XCTAssertEqual(pane.cellSize.width, cell.width * 2, accuracy: 1)
+        XCTAssertEqual(pane.coreCellSize, pane.cellSize)
+        XCTAssertEqual(pane.cellSize.height, cell.height * 2, accuracy: 1.5)
+        // About half the columns (the cell is a whole number of pixels).
+        try waitUntil("fewer columns", timeout: 5) { pane.grid.cols < cols * 2 / 3 }
+        let zoomed = pane.cellSize
+        pump(0.2) // the core's own report of the cell lands a turn later: the same size
+        XCTAssertEqual(pane.cellSize, zoomed)
+
+        let app = try XCTUnwrap(Self.ghostty)
+        XCTAssertTrue(app.apply(theme: .light))
+        pump(0.3)
+        XCTAssertEqual(pane.cellSize, zoomed, "a config update keeps the zoomed size")
+        XCTAssertTrue(app.apply(theme: .dark))
+        pump(0.3)
+
+        pane.fontScale = 1
+        XCTAssertEqual(pane.cellSize, cell)
+        try waitUntil("the columns back", timeout: 5) { pane.grid.cols == cols }
+    }
+
     func testPasteTextAndCopySelection() throws {
         guard let pane else { return }
         // ⌘V with text on the pasteboard pastes it (C-04 text branch).

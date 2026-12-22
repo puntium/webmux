@@ -77,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let hub = HostHub(engine: engine, window: window, app: self)
             self.hub = hub
             window.onHostSelected = { [weak hub] name in hub?.show(name, user: true) }
+            window.onHostsReordered = { [weak hub] names in hub?.reorder(names) }
             engine.log.info(nil, "ui ready", [LogField("mode", AppEnvironment.isDevMode ? "dev" : "normal")])
         }
 
@@ -388,7 +389,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var devHostEntry: HostEntry? {
         guard let v = devHostView else { return nil }
         let kind: HostStatusKind = v.isOffline ? .degraded : .connected
-        return HostEntry(name: v.name, kind: kind, active: mainWindow?.frontView === v, workspace: v.workspace?.controller.view)
+        return HostEntry(name: v.name, kind: kind, active: mainWindow?.frontView === v, workspace: v.workspace?.controller.view,
+                         movable: false)
     }
 
     /// Push the host list to the switcher (the hub's, or dev mode's alone).

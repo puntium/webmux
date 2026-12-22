@@ -6,7 +6,7 @@ import XCTest
 final class ControlProtocolTests: XCTestCase {
     func testHelpListsEveryCommand() {
         let names = ControlCommands.help.map { $0.split(separator: " ").first.map(String.init) ?? "" }
-        for cmd in ["dump:", "menu", "setting", "window", "connections", "key", "text", "resize", "wait", "screenshot", "notify-dump", "notify-click", "downloads:", "downloads-act", "quit"] {
+        for cmd in ["dump:", "menu", "setting", "window", "connections", "key", "text", "resize", "wait", "screenshot", "notify-dump", "notify-click", "pill-drag", "downloads:", "downloads-act", "quit"] {
             XCTAssertTrue(names.contains(where: { $0.hasPrefix(cmd) }), cmd)
         }
     }

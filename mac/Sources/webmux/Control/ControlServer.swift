@@ -193,6 +193,7 @@ struct ControlCommands {
         "screenshot {path}: PNG of the window (best effort; needs Screen Recording)",
         "notify-dump {clear?}: the most recent desktop notifications (conn, pane, title, body, sent), oldest first",
         "notify-click {index?}: a click on notification `index` of notify-dump (default: the latest)",
+        "pill-drag {host, dx}: drag that host's pill dx points sideways (mouse down, drags, up); replies with the hosts in their new order",
         "downloads: the download list (items newest first: id, conn, name, dest, total, received, state, error, exists, text) and the toolbar button (visible, busy, unseen, fraction, open)",
         "downloads-act {action: open|folder|cancel|remove|clear|toggle, id}: what a click in the download list does (toggle: the toolbar button)",
         "quit",
@@ -222,6 +223,14 @@ struct ControlCommands {
             guard i >= 0, i < recent.count else { return ["ok": false, "error": "index out of range"] }
             app.notifications.clicked(recent[i].target)
             return ["ok": true]
+        case "pill-drag":
+            guard let host = obj["host"] as? String, let dx = (obj["dx"] as? NSNumber)?.doubleValue else {
+                return ["ok": false, "error": "missing host or dx"]
+            }
+            guard let window = app.mainWindow, window.dragPill(host, dx: CGFloat(dx)) else {
+                return ["ok": false, "error": "no pill for \(host)"]
+            }
+            return ["ok": true, "hosts": window.hostEntries.map(\.name)]
         case "downloads": return downloads()
         case "downloads-act": return downloadsAct(obj)
         case "quit":
@@ -380,6 +389,7 @@ struct ControlCommands {
                     d["keyboard"] = window.firstResponder === t.surface
                     d["cols"] = grid.cols
                     d["rows"] = grid.rows
+                    d["cell"] = [Double(t.surface.coreCellSize.width), Double(t.surface.coreCellSize.height)]
                     d["text"] = t.surface.visibleText()
                     d["fade"] = t.surface.unfocusedFade
                 case let f as FilesPane:

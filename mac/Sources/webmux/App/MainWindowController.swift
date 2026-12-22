@@ -1,7 +1,7 @@
 // The main window (W-01, W-06, W-07; docs/macos-client.md "Idiomatic macOS"):
-// a unified title bar with an `NSToolbar` — the host switcher (a segmented
-// control, one segment per live connection with its status dot, so switching
-// is one click), a "+" that opens the Connections window to start another
+// a unified title bar with an `NSToolbar` — the host switcher (a pill per
+// live connection in its status colour, so switching is one click; dragged
+// sideways to reorder), a "+" that opens the Connections window to start another
 // connection, New Terminal, New File Browser, Settings — over a content area
 // that shows one
 // connection's `HostContentView` at a time, or a small landing view when no
@@ -36,6 +36,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     private var hosts: [HostEntry] = []
     /// A pill clicked (user navigation).
     var onHostSelected: ((String) -> Void)?
+    /// The pills dragged into a new order (every host name, in order).
+    var onHostsReordered: (([String]) -> Void)?
     /// The download button (GTK deviation 77): in the toolbar, left of
     /// Settings, while there is a download to list.
     let downloadsButton: DownloadsButton
@@ -74,6 +76,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         window.contentView = container
         buildLanding()
         hostPills.onSelectHost = { [weak self] name in self?.onHostSelected?(name) }
+        hostPills.onReorder = { [weak self] names in self?.onHostsReordered?(names) }
         hostPills.onSelectPane = { [weak self] name, id in
             guard let self else { return }
             if self.frontView?.name != name { self.onHostSelected?(name) }
@@ -220,6 +223,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         ]
     }
 
+    /// Drag a host's pill `dx` points sideways (control socket).
+    func dragPill(_ name: String, dx: CGFloat) -> Bool { hostPills.simulateDrag(of: name, dx: dx) }
+
     /// The switcher's entries (control socket).
     var hostEntries: [HostEntry] { hosts }
 
@@ -298,8 +304,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
     // MARK: Pane commands (PaneCommandTarget, through the responder chain)
 
     /// Chromium's zoom presets (K-31): the Electron client zooms the page by
-    /// these steps; here the step scales the cell width the width rule sees
-    /// (deviation 24).
+    /// these steps; here the step scales the terminals' font (GTK deviation
+    /// 24), and the width rule follows the cell width they then report.
     static let zoomLevels: [Double] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 
     private func run(_ command: LayoutCommand) {

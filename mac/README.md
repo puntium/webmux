@@ -97,7 +97,10 @@ How the app puts the areas together (`Sources/webmux/App`):
   registered once with `WorkspacePaneFactories.shared.register(.files, …)`.
 - Pane commands: `MainWindowController` implements `PaneCommandTarget` for the
   menu items and toolbar buttons (nil target, responder chain) and forwards to
-  the front workspace (`run(LayoutCommand)`, `reload()`, `view.zoom`); the items
+  the front workspace (`run(LayoutCommand)`, `reload()`, `view.zoom`: the
+  workspace hands the zoom to its terminals as a font scale,
+  `WorkspacePane.setFontScale` → `WebmuxSurfaceView.fontScale`, and refits at
+  the cell width they report); the items
   validate as enabled only with a loaded workspace in front. The key chords are
   consumed by `WorkspaceView.performKeyEquivalent` (and ⌘C/⌘V by the terminal)
   before the menu bar sees them, so a chord fires exactly once.
@@ -177,7 +180,7 @@ so `swift test` can run while the dev app is up.
 Per bundle: `WebmuxLayoutTests` (128) the layout model against the shared spec
 traces; `WebmuxHostTests` (43) HTTP/WS/SSE over socketpairs and a fake server,
 plus the live host; `WebmuxConnectionTests` (46) profiles, Keychain, ssh
-command, engine, deploy; `WebmuxTerminalTests` (52) the event conversion, the
+command, engine, deploy; `WebmuxTerminalTests` (53) the event conversion, the
 config text, both palettes through the real C API, links, image paste, and
 live pane semantics against its own dev host (`term-tests`);
 `WebmuxWorkspaceTests` (28) geometry/animation arithmetic and the live
@@ -186,8 +189,9 @@ skipped unless `WEBMUX_FILES_SNAPSHOT_DIR` is set) paths, state, markdown,
 zip, transfers and the live pane; `WebmuxPanelsTests` (30) the status
 mapping, profile form, log filter, menu table, HUD timer, URL kinds, the
 download list;
-`webmuxTests` (8) the control command table, the notification record and `state.json`
-(its text, the pointers to profiles, when the keeper writes, the crash-loop count). Everything that needs the whole
+`webmuxTests` (15) the control command table, the notification record, `state.json`
+(its text, the pointers to profiles, when the keeper writes, the crash-loop count) and the
+host pills' drag to reorder (the rule, and the view given a drag's events). Everything that needs the whole
 app is verified by running it against the dev host through the control socket
 (the smoke below); the contract's rule 5.
 
@@ -212,7 +216,7 @@ printf '%s\n' '{"cmd":"text","text":"echo wm-$((6*7))\n"}' '{"cmd":"wait","conta
 
 | command | fields | reply |
 | --- | --- | --- |
-| `dump` | — | `windows: [{title, subtitle, kind: main\|connections\|settings\|log\|about\|sheet, frame, focused, …}]`, `openWindows`, `appearance`, `settings {theme, unfocusedFade, minCols, maxCols}`, `terminal {theme, background}` (the palette the terminals run with), `hud {text, count}`. The main window adds `hosts [{name, state, active, minimap {pill, mapShown, size, cells [{id, rect, focused}], viewport}}]`, `front`, `landing`, and `workspace {name, loaded, offline, paneCount, focused, zoom, scroll, animating, columns: [{full, panes: [pane]}]}` for the front host; a pane is `{id, kind, title, focused, keyboard, box}` plus, for a terminal, `session, attached, linkUp, finished, cols, rows, fade, text` (`text` is the visible screen read with `ghostty_surface_read_text`), for a file browser `directory, cursor, columns, listed, opened, preview?, openError?`. `panes` is the same list flat (layout order). The Connections window adds `selected, error, notice, detail, diagnostics`; the Log window `lines, entries`; Settings `appearance` |
+| `dump` | — | `windows: [{title, subtitle, kind: main\|connections\|settings\|log\|about\|sheet, frame, focused, …}]`, `openWindows`, `appearance`, `settings {theme, unfocusedFade, minCols, maxCols}`, `terminal {theme, background}` (the palette the terminals run with), `hud {text, count}`. The main window adds `hosts [{name, state, active, minimap {pill, mapShown, size, cells [{id, rect, focused}], viewport}}]`, `front`, `landing`, and `workspace {name, loaded, offline, paneCount, focused, zoom, scroll, animating, columns: [{full, panes: [pane]}]}` for the front host; a pane is `{id, kind, title, focused, keyboard, box}` plus, for a terminal, `session, attached, linkUp, finished, cols, rows, cell` (one cell, `[w, h]` in points)`, fade, text` (`text` is the visible screen read with `ghostty_surface_read_text`), for a file browser `directory, cursor, columns, listed, opened, preview?, openError?`. `panes` is the same list flat (layout order). The Connections window adds `selected, error, notice, detail, diagnostics`; the Log window `lines, entries`; Settings `appearance` |
 | `menu` | `title` | `{ok, enabled, keyEquivalent, target?}`; performs the item with that title (any menu) honouring its enabled state. With the app inactive (no key window; a background launch cannot take activation on macOS 14+) the main window's responder chain is walked by hand, as validation would with that window key |
 | `menus` | — | `{items: [{menu, title, keyEquivalent, mods, enabled, hidden}]}`: the menu bar as data |
 | `setting` | `key` (`theme` → `system\|dark\|light`; `fade` → 0–100), `value` | `{ok, appearance}`; drives the Settings window's controls (creating the window) |
@@ -225,6 +229,7 @@ printf '%s\n' '{"cmd":"text","text":"echo wm-$((6*7))\n"}' '{"cmd":"wait","conta
 | `screenshot` | `path`, `kind?` (as `window`; default `main`) | `{ok, path, width, height, note}`; `CGWindowListCreateImage` of that window — **blank without Screen Recording permission** (the Metal content is checked through `dump`, not pixels) |
 | `notify-dump` | `clear?` | `{ok, shown: [{conn, pane, title, body, sent}]}`: the last 32 desktop notifications, oldest first (`sent` false: recorded only — no bundle, `WEBMUX_MAC_NOTIFY=record`, or the user was looking at that pane) |
 | `notify-click` | `index?` (default: the latest) | `{ok}`; what a click on that notification does: the window to the front, its host shown, its pane focused |
+| `pill-drag` | `host`, `dx` (points, sideways) | `{ok, hosts}`; a press on the middle of that host's pill, the pointer carried `dx` in 3 pt steps, the release, given to the view the window finds under the press; `hosts` is the pills' order afterwards |
 | `downloads` | — | `{ok, items: [{id, conn, name, dest, total, received, state: active\|saved\|failed\|cancelled, error, exists, text}], button {visible, busy, unseen, fraction, open}}`: the download list, newest first, and its toolbar button |
 | `downloads-act` | `action` (`open\|folder\|cancel\|remove\|clear\|toggle`), `id` | `{ok, done}`; what a click in the download list does (`toggle`: the toolbar button's popover, with `open`) |
 | `quit` | — | `{ok}`, then the app terminates (engine shutdown bounded at 3 s) |

@@ -81,6 +81,6 @@ deviation 5), is identical and covered by the same tests.
 The brief listed "column width grow/shrink", "zoom" and "focus by index"
 as commands. None exists in app.js, PARITY § 4/§ 5 or the Zig: there are
 fifteen pane commands (`LayoutCommand.allCases`), the only width control
-is the min/max settings (`WidthSettings`), and zoom (K-31, deviation 24)
-is a change of the cell width fed into `StripGeometry`, not a layout
-command. Nothing was invented.
+is the min/max settings (`WidthSettings`), and zoom (K-31, GTK deviation
+24) is the terminals' font size, which reaches the model as the cell width
+fed into `StripGeometry`, not as a layout command. Nothing was invented.

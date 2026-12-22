@@ -178,7 +178,7 @@ public final class WorkspaceMinimapView: NSView {
             let g = w.geometry ?? (w.model.isEmpty ? nil : WorkspaceGeometry(
                 layout: w.model, width: w.bounds.width > 0 ? w.bounds.width : 1400,
                 height: w.bounds.height > 0 ? w.bounds.height : 900,
-                cellPx: w.cellPx * max(0.1, w.zoom), settings: w.widthSettings))
+                cellPx: w.ruleCellPx, settings: w.widthSettings))
             next = MinimapLayout(layout: w.model, geometry: g, scroll: w.scroll, height: mapHeight, maxWidth: maxMapWidth)
         } else {
             next = .empty(height: mapHeight)
@@ -218,11 +218,15 @@ public final class WorkspaceMinimapView: NSView {
         }
     }
 
-    public override func mouseDown(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
+    /// The pane drawn under a point of this view.
+    public func paneID(at p: NSPoint) -> String? {
         let dy = max(0, (bounds.height - map.size.height) / 2)
         let dx = max(0, (bounds.width - map.size.width) / 2)
-        if let id = map.pane(at: CGPoint(x: p.x - dx, y: p.y - dy)), let onSelectPane {
+        return map.pane(at: CGPoint(x: p.x - dx, y: p.y - dy))
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        if let id = paneID(at: convert(event.locationInWindow, from: nil)), let onSelectPane {
             onSelectPane(id)
         } else {
             super.mouseDown(with: event)

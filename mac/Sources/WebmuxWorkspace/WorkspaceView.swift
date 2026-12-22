@@ -88,11 +88,21 @@ public final class WorkspaceView: NSView {
     public var widthSettings = WidthSettings() {
         didSet { if widthSettings != oldValue { refit() } }
     }
-    /// The terminal cell width in points, as the terminals report it.
+    /// The terminal cell width in points, as the terminals last reported it.
     public private(set) var cellPx: Double = WorkspaceMetrics.defaultCellPx
-    /// Zoom (K-31, deviation 24): scales the cell width the rule sees.
+    /// The zoom `cellPx` was measured at.
+    private var cellPxZoom: Double = 1
+    /// Zoom (K-31, GTK deviation 24): the terminals' font size as a multiple
+    /// of the configured one. The width rule follows through the cell width
+    /// the terminals then report (`ruleCellPx`).
     public var zoom: Double = 1 {
-        didSet { if zoom != oldValue { refit() } }
+        didSet {
+            guard zoom != oldValue else { return }
+            for it in items { it.pane?.setFontScale(zoom) }
+            // With a terminal this refits at its new cell; without one the
+            // rule scales the last known cell.
+            if !checkCellWidth() { refit() }
+        }
     }
     /// Unfocused fade strength 0…1 (E-02 / 100).
     public var fadeStrength: Double = 0.4 {
@@ -185,7 +195,7 @@ public final class WorkspaceView: NSView {
         strip.frame = bounds
         addSubview(strip)
         cellPoll = Timer.scheduledTimer(withTimeInterval: Self.cellPollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkCellWidth() }
+            MainActor.assumeIsolated { _ = self?.checkCellWidth() }
         }
     }
 
@@ -237,6 +247,7 @@ public final class WorkspaceView: NSView {
         it.seedTitle = seedTitle
         if let pane {
             it.pane = pane
+            if zoom != 1 { pane.setFontScale(zoom) }
             frame.setBody(pane.view, pane: pane)
         } else {
             let text = placeholderText ?? (kind == .files ? "File browser — not available in this build." : "Terminal — not available in this build.")
@@ -665,7 +676,10 @@ public final class WorkspaceView: NSView {
 
     // MARK: Geometry and scrolling (L-15, L-16, L-25 … L-28)
 
-    private var effectiveCellPx: Double { cellPx * max(0.1, zoom) }
+    /// The cell width the width rule runs with: the terminals' own at the
+    /// current zoom, or, until one has reported at this zoom (a workspace
+    /// with no terminal), the last known one scaled to it.
+    public var ruleCellPx: Double { cellPx * max(0.1, zoom) / max(0.1, cellPxZoom) }
 
     private func syncDividers() {
         var need = 0
@@ -706,7 +720,7 @@ public final class WorkspaceView: NSView {
     /// every pane and divider its final box.
     private func relayout() {
         let w = Double(bounds.width), h = Double(bounds.height)
-        let g = WorkspaceGeometry(layout: model, width: w, height: h, cellPx: effectiveCellPx, settings: widthSettings)
+        let g = WorkspaceGeometry(layout: model, width: w, height: h, cellPx: ruleCellPx, settings: widthSettings)
         geometry = g
         for slot in g.panes {
             let id = model.columns[slot.col].panes[slot.row].id
@@ -954,16 +968,20 @@ public final class WorkspaceView: NSView {
 
     // MARK: Cell width (L-16)
 
-    private func checkCellWidth() {
+    /// Take the first terminal's cell width; true when that changed the
+    /// width the rule runs with (and refitted).
+    @discardableResult
+    private func checkCellWidth() -> Bool {
         for it in items where it.kind == .terminal {
             guard let css = it.pane?.cellWidthPx, css > 0 else { continue }
-            if abs(css - cellPx) > 0.001 {
-                Self.logger.info("cell width \(css) pt (was \(self.cellPx))")
-                cellPx = css
-                refit()
-            }
-            return
+            guard abs(css - cellPx) > 0.001 || cellPxZoom != zoom else { return false }
+            Self.logger.info("cell width \(css) pt at zoom \(self.zoom) (was \(self.cellPx) at \(self.cellPxZoom))")
+            cellPx = css
+            cellPxZoom = zoom
+            refit()
+            return true
         }
+        return false
     }
 
     // MARK: Keyboard (PARITY § 5, T-15)

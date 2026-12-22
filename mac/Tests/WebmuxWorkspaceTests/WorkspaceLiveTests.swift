@@ -322,9 +322,23 @@ final class WorkspaceLiveTests: XCTestCase {
         controller.settings = WorkspaceSettings(minCols: 40, maxCols: 60)
         XCTAssertEqual(v.geometry?.strip.widths.fit, ColumnWidths(stripWidth: 1000, cellPx: cell, settings: WidthSettings(minCols: 40, maxCols: 60), metrics: WorkspaceMetrics.strip).fit)
         XCTAssertEqual(v.geometry?.strip.widths.fit, 2)
-        // Zoom: a wider cell, fewer fit (K-31).
+        // Zoom (K-31): the terminals draw their font twice the size, the
+        // rule runs with the cell they report at once, and fewer fit.
+        let unzoomed = try XCTUnwrap(controller.pane(id: ids[0])?.cellWidthPx)
         v.zoom = 2
+        let zoomed = try XCTUnwrap(controller.pane(id: ids[0])?.cellWidthPx)
+        XCTAssertEqual(zoomed, unzoomed * 2, accuracy: 1)
+        XCTAssertEqual(v.cellPx, zoomed)
+        XCTAssertEqual(v.ruleCellPx, zoomed)
         XCTAssertEqual(v.geometry?.strip.widths.fit, 1)
+        // A pane made at a zoom starts at it.
+        controller.run(.newTerminal)
+        try await waitUntil("the new pane") { controller.layout.allIds.count == 4 }
+        let fresh = try XCTUnwrap(controller.layout.allIds.first { !ids.contains($0) })
+        XCTAssertEqual(controller.pane(id: fresh)?.cellWidthPx, zoomed)
+        v.zoom = 1
+        XCTAssertEqual(v.ruleCellPx, unzoomed)
+        XCTAssertEqual(controller.pane(id: fresh)?.cellWidthPx, unzoomed)
     }
 
     // MARK: L-31, L-33, L-37: the move travels, and ends where the frames are

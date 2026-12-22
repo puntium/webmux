@@ -83,6 +83,10 @@ public protocol WorkspacePane: AnyObject {
     /// The frame's focus state changed (ring and the unfocused fade; the
     /// Terminal area applies the fade on the surface).
     func setFocused(_ focused: Bool, fadeStrength: Double)
+    /// The workspace's zoom (K-31): a terminal draws its font at `scale`
+    /// times the configured size. `cellWidthPx` is the new font's when
+    /// this returns.
+    func setFontScale(_ scale: Double)
     /// Width of one terminal cell in points at the current font and scale,
     /// or nil if this pane cannot say. The width rule needs one terminal's answer.
     var cellWidthPx: Double? { get }
@@ -103,6 +107,7 @@ public extension WorkspacePane {
     func setInView(_ inView: Bool) {}
     func holdResize(_ hold: Bool) {}
     func setFocused(_ focused: Bool, fadeStrength: Double) {}
+    func setFontScale(_ scale: Double) {}
     var cellWidthPx: Double? { nil }
     var persistedState: String? { nil }
     func restore(state: String) {}

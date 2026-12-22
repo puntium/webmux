@@ -196,6 +196,14 @@ final class HostHub {
         refresh()
     }
 
+    /// The pills were dragged into a new order (`names`: every pill's, the
+    /// dev host's included). The engine's order is the hub's, the order
+    /// ⌘1…⌘9 follow, and the one `state.json` keeps.
+    func reorder(_ names: [String]) {
+        engine.reorder(names.filter { entry(named: $0) != nil })
+        reconcile()
+    }
+
     /// K-24: the Nth host (1-based), no-op if none.
     func show(index: Int, user: Bool = true) {
         guard index >= 1, index <= entries.count else { return }

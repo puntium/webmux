@@ -96,8 +96,14 @@ public final class TerminalPane: NSObject, WorkspacePane, TerminalPaneDelegate {
         onFocusChanged?(focused, fadeStrength)
     }
 
+    public func setFontScale(_ scale: Double) {
+        surface.fontScale = scale
+    }
+
     public var cellWidthPx: Double? {
-        let w = surface.cellSize.width
+        // From the core, not `surface.cellSize`: the width rule reads this
+        // right after a zoom, and for a pane made at one.
+        let w = surface.coreCellSize.width
         return w > 0 ? Double(w) : nil
     }
 

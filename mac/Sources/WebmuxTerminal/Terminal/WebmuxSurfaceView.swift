@@ -143,6 +143,34 @@ public class WebmuxSurfaceView: Ghostty.SurfaceView {
         return (Int(s.columns), Int(s.rows))
     }
 
+    // MARK: Font size
+
+    /// The font size as a multiple of the configured one (View › Zoom, K-31).
+    /// The core keeps a size set this way across a config update (a theme
+    /// change), and 1 hands the size back to the config.
+    public var fontScale: Double = 1 {
+        didSet {
+            guard fontScale != oldValue, let surface else { return }
+            let action = fontScale == 1
+                ? "reset_font_size"
+                : String(format: "set_font_size:%.3f", Double(TerminalConfig.fontSize) * fontScale)
+            guard ghostty_surface_binding_action(surface, action, UInt(action.utf8.count)) else { return }
+            let cell = coreCellSize
+            if cell.width > 0 { cellSize = cell }
+        }
+    }
+
+    /// One cell in points, asked of the core. `cellSize` is what the core
+    /// last reported through the action callback, which lands a run-loop turn
+    /// after the change (a new font size, a new surface's first report), so
+    /// for a moment it is the cell before; this never is.
+    public var coreCellSize: CGSize {
+        guard let surface else { return .zero }
+        let s = ghostty_surface_size(surface)
+        guard s.cell_width_px > 0, s.cell_height_px > 0 else { return .zero }
+        return convertFromBacking(NSSize(width: Double(s.cell_width_px), height: Double(s.cell_height_px)))
+    }
+
     // MARK: Rendering
 
     /// False while the container has the pane scrolled out of view: the renderer
