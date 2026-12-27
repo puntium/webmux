@@ -70,7 +70,7 @@ ourselves. Rejected.
 | Xcode 26+ with the Metal toolchain | `swift build`, `xcodebuild -create-xcframework`, `xcrun metal` for Ghostty's shaders | Xcode 27.2. `xcodebuild -runFirstLaunch` then `xcodebuild -downloadComponent MetalToolchain` (needs to run outside a sandbox). |
 | Go 1.26+ | the host | Homebrew `go` |
 | node | `deploy/build-payload.js` (payload packing), the Electron client | Homebrew `node` |
-| `rcodesign` (optional) | signing with the stable identity ([signing.md](signing.md)) | dev builds use `codesign -s -` (ad hoc) |
+| the signing PEM in the keychain (optional) | `codesign` with the stable identity ([signing.md](signing.md) › Signing on a Mac; `make mac-signing-setup`, once per Mac) | `codesign -s -` (ad hoc) |
 
 Nix is **not** needed on the Mac for anything in this document.
 
@@ -107,15 +107,18 @@ mac/
   Resources/                 Info.plist, webmux.entitlements, AppIcon.icns
   scripts/
     build-ghosttykit.sh      zig build in gtk/ghostty → mac/GhosttyKit.xcframework
-    bundle.sh                swift build → mac/dist/webmux.app (+ codesign)
+    bundle.sh                swift build → mac/dist/webmux.app (+ codesign; --zip for other Macs)
+    signing-setup.sh         once per Mac: the signing PEM into the login keychain for codesign
     dev-host.sh              build | run | status | stop a native Darwin webmux-host (dev mode)
   README.md                  how to build, run, test; conventions for this directory
 docs/macos-client.md         this file
 ```
 
 Makefile targets (repo root): `make mac-ghosttykit` (the xcframework),
-`make mac-client` (payload + bundle, signed), `make mac-client-run`
-(build and open), `make mac-test` (`swift test`).
+`make mac-client` (payload + bundle, certificate-signed when set up, else ad hoc),
+`make mac-dist` (the same, certificate required, plus
+`mac/dist/webmux-<version>-arm64-mac.zip`), `make mac-signing-setup` (once per
+Mac), `make mac-client-run` (build and open), `make mac-test` (`swift test`).
 
 ## The seam in the fork
 
@@ -511,8 +514,10 @@ Connections window only when the workspace never came up).
 
 Integration and release:
 
-- stable-identity signing with `rcodesign` for `make mac-client` (ad hoc
-  today; Local Network and Keychain grants are forgotten per build).
+- stable-identity signing: **done 2026-11-07** with Apple's `codesign` and
+  the existing certificate imported into the login keychain
+  (`make mac-signing-setup`, then `make mac-client` / `make mac-dist`);
+  not yet installed on a second Mac.
 - a Keychain prompt pending in a supervisor thread can block
   `engine.shutdown()`; quit is bounded at 3 s (dev. 30), the root cause
   (answering the prompt off the main thread) is not fixed.
@@ -536,6 +541,7 @@ Integration and release:
 | Dev host (Darwin `webmux-host`) | ✅ 2026-11-06 (`dev-host.sh build|run|stop`; 49 s build) | `mac/scripts/dev-host.sh` |
 | Control socket | ✅ 2026-11-07 (`dump`/`key`/`text`/`resize`/`wait`/`screenshot`/`quit`, one JSON object per line) | `mac/Sources/webmux/Control/` |
 | Bundle + ad-hoc signing | ✅ 2026-11-07 (`dist/webmux.app`, `Identifier=me.puntium.webmux.mac`, `Signature=adhoc`, attaches to the dev host from Finder) | `mac/scripts/bundle.sh` |
+| Certificate signing + distributable zip | ✅ 2026-11-07 (`codesign` with the `~/.config/webmux/codesign.pem` certificate from the keychain; designated `identifier "me.puntium.webmux.mac" and certificate root = H"ced5…6158"`; `make mac-dist` → 14 MB zip, verifies `--deep --strict` after `ditto -x`) | `mac/scripts/{bundle,signing-setup}.sh`, docs/signing.md › Signing on a Mac |
 | Phase 3 areas | ✅ 2026-11-07 (built in parallel, one library target each): WebmuxWorkspace 23 tests (live against a dev host), WebmuxTerminal 43 (live), WebmuxFiles 38 (1 snapshot test skipped without `WEBMUX_FILES_SNAPSHOT_DIR`), WebmuxPanels 25 | `mac/Sources/Webmux{Workspace,Terminal,Files,Panels}` |
 | Phase 3 libraries landed earlier | ✅ 2026-11-07: WebmuxLayout 126 tests (Electron trace replays bit-for-bit), WebmuxHost 43 (8 live), WebmuxConnection 44 (18 engine via fake ssh) | `mac/Sources/Webmux{Layout,Host,Connection}` |
 | Integration (one app) | ✅ 2026-11-07: workspace per connection, terminal/files panes, menus + chords, theme/fade/clipboard sync, dev mode on the workspace, `dump` of the workspace, payload in the bundle; `swift test` 343 green (webmuxTests 1); dev smoke and fake-ssh connect flow over the control socket (mac/README.md › Smoke) | `mac/Sources/webmux/App/{AppDelegate,HostWorkspace,FilesPane,MainWindowController}.swift` |

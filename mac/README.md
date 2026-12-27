@@ -15,7 +15,9 @@ Requirements: Xcode 26+ with the Metal toolchain, Homebrew `zig` 0.17.x, `go`
 ```sh
 make mac-ghosttykit          # gtk/ghostty → mac/GhosttyKit.xcframework (about 2 min cold)
 cd mac && swift build        # every target, debug: .build/debug/webmux
-make mac-client              # payload-pack + release bundle: mac/dist/webmux.app (ad-hoc signed)
+make mac-signing-setup       # once per Mac: the signing certificate into the keychain
+make mac-client              # payload-pack + release bundle: mac/dist/webmux.app (signed)
+make mac-dist                # ... certificate required, + mac/dist/webmux-<version>-arm64-mac.zip
 make mac-client-run          # ... and open it
 make mac-test                # swift test (all mac/ targets)
 ```
@@ -33,10 +35,12 @@ themselves come from `make host`, which needs nix). `scripts/bundle.sh
 [--debug]` does the bundle on its own and copies that payload into
 `webmux.app/Contents/Resources/payload/`, where `Paths.findPayloadDir` looks
 first; without one the app starts but cannot deploy a host.
-The bundle is signed ad hoc (`codesign -s -`): a new identity per build, so
-macOS forgets Local Network / Keychain grants between builds. The
-stable-identity path with `rcodesign` and a certificate PEM
-([docs/signing.md](../docs/signing.md)) is a later step.
+The bundle is signed with `codesign` and the certificate in `SIGN_PEM`
+(default `~/.config/webmux/codesign.pem`) once `make mac-signing-setup` has
+put it in the login keychain: a stable identity, so Local Network / Keychain
+grants survive rebuilds. Without it `make mac-client` falls back to ad hoc
+(`codesign -s -`, a new identity per build) with a warning; `make mac-dist`
+refuses. See [docs/signing.md](../docs/signing.md) › Signing on a Mac.
 
 ### Targets
 

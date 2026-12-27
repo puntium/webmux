@@ -87,6 +87,45 @@ On the Mac, after installing:
 codesign --verify --deep --strict --verbose=2 /Applications/webmux.app
 ```
 
+## Signing on a Mac (the native client)
+
+The native macOS client (`mac/`, docs/macos-client.md) is built on a Mac, so
+it uses Apple's `codesign` instead of rcodesign, with the **same
+certificate**. `codesign` signs only with identities in a keychain, so the
+PEM is imported once per build Mac:
+
+```sh
+make mac-signing-setup   # mac/scripts/signing-setup.sh: PEM → login keychain,
+                         # key usable by /usr/bin/codesign, certificate trusted
+                         # for code signing (asks for your password once)
+make mac-client          # mac/dist/webmux.app, signed with that identity
+make mac-dist            # same, refuses to fall back to ad hoc, and writes
+                         # mac/dist/webmux-<version>-arm64-mac.zip (ditto)
+```
+
+`bundle.sh` finds the identity by the PEM certificate's SHA-1 and signs with
+`--timestamp=none` (there is no Apple timestamp authority for a self-signed
+certificate). The result:
+
+```
+designated => identifier "me.puntium.webmux.mac" and certificate root = H"ced5969f…6158"
+```
+
+The PEM stays the master copy (the keychain holds a copy of the key; the
+same rules as above apply to both). The trust setting only lets `codesign`
+on the build Mac accept the certificate. Other Macs do not need it: their
+Local Network and Keychain grants match on the designated requirement, not
+on trust. Gatekeeper still rejects the app (`spctl --assess` → rejected), so on
+another Mac, install it the same way as the Electron app: unzip, drag
+`webmux.app` to `/Applications`, then
+`xattr -dr com.apple.quarantine /Applications/webmux.app`. A copy made with
+`scp`/`rsync` carries no quarantine.
+
+The two apps have different identifiers (`me.puntium.webmux` for Electron,
+`me.puntium.webmux.mac` for the native client). They are separate apps to
+macOS, with separate grants, even though both are signed with the same
+certificate.
+
 ## Identity: what the certificate is for
 
 Nobody trusts the certificate — it is self-signed and macOS never sees its

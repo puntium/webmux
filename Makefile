@@ -1,6 +1,6 @@
 # webmux — server, Electron client (macOS, Linux), native GTK client and native macOS client build entry points
 
-.PHONY: deps start stop host-libs host payload payload-pack client-deps client-test client client-run client-linux linux-client linux-client-run linux-client-quick linux-client-try mac-ghosttykit mac-client mac-client-run mac-test clean
+.PHONY: deps start stop host-libs host payload payload-pack client-deps client-test client client-run client-linux linux-client linux-client-run linux-client-quick linux-client-try mac-ghosttykit mac-signing-setup mac-client mac-dist mac-client-run mac-test clean
 
 # ---- server (this machine) ------------------------------------------------
 
@@ -164,8 +164,18 @@ mac-ghosttykit:  ## build gtk/ghostty → mac/GhosttyKit.xcframework (macOS only
 # (docs/signing.md) is not wired up for this target yet.
 mac/GhosttyKit.xcframework:
 	mac/scripts/build-ghosttykit.sh
-mac-client: mac/GhosttyKit.xcframework payload-pack ## build mac/dist/webmux.app with the payload (release, ad-hoc signed)
-	mac/scripts/bundle.sh
+# Signing (docs/signing.md › Signing on a Mac): mac-signing-setup puts the
+# SIGN_PEM certificate in the login keychain once per Mac; mac-client then
+# signs with it (ad hoc, with a warning, if it is missing) and mac-dist
+# refuses to build without it and zips the app for other Macs.
+mac-signing-setup: ## once per Mac: import SIGN_PEM into the keychain for codesign
+	SIGN_PEM=$(SIGN_PEM) mac/scripts/signing-setup.sh
+
+mac-client: mac/GhosttyKit.xcframework payload-pack ## build mac/dist/webmux.app with the payload (release, certificate-signed if set up)
+	SIGN_PEM=$(SIGN_PEM) mac/scripts/bundle.sh
+
+mac-dist: mac/GhosttyKit.xcframework payload-pack ## signed release app + mac/dist/webmux-<version>-arm64-mac.zip for other Macs
+	SIGN_PEM=$(SIGN_PEM) mac/scripts/bundle.sh --require-identity --zip
 
 mac-client-run: mac-client ## build the bundle and open it
 	open mac/dist/webmux.app

@@ -12,3 +12,11 @@ line of both repos, not leaving it on a side branch:
 
 Push the fork first, then commit the submodule pointer here, so the pointer
 never names a commit that isn't on GitHub.
+
+## INTENT.md
+
+`INTENT.md` (repo root) is the record of the maintainer's decisions and
+input: what was chosen, when, why. Read it before starting work. Whenever
+the user makes a decision, states a preference, or redirects the work, add or
+update an entry there in the same change as the work. Don't save these to
+agent memory: memory doesn't travel to other checkouts.
